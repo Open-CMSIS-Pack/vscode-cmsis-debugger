@@ -725,13 +725,11 @@ trace order.
 
 Use filtering to locate specific records or values within the captured trace.
 
-Press **Ctrl+F** (**Cmd+F** on macOS) to find text across all cells in the current filtered and sorted table,
-including records outside the visible area. Find uses case-insensitive literal matching, not regular expressions.
-Use **Enter** or **F3** to move to the next occurrence, and **Shift+Enter** or **Shift+F3** to move to the previous
-occurrence. Navigation wraps at the ends of the table and scrolls the matching cell into view. Visible matches are
-highlighted, with a distinct outline around the current matching cell. Find does not change selected records or
-what copying those records includes. Press **Escape** to close Find. Searches wait until indexing or a table update
-has finished, and restart when filtering, sorting, or reloading changes the table.
+Press **Ctrl+F** (**Cmd+F** on macOS) and enter text to search the current filtered and sorted table.
+Search is case-insensitive. Visible matches are highlighted, and the current matching cell has a distinct outline.
+With the Find field focused, press **Enter** or **Shift+Enter** to move to the next or previous match.
+You can also use **F3** or **Shift+F3**. Navigation wraps at either end of the table. Press **Escape**
+to close Find. Results update automatically when the table changes.
 
 The meaning of **index** and **value** depends on the trace source that generated the record:
 
