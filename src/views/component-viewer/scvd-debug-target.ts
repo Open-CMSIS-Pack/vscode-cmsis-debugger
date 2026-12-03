@@ -552,46 +552,44 @@ export class ScvdDebugTarget {
 
     public async calculateMemoryUsage(startAddress: number, size: number, FillPattern: number, MagicValue: number): Promise<number | undefined> {
         componentViewerLogger.debug(`calculate Memory Usage: addr=${this.formatAddress(startAddress)} size=${size}`);
-        const normalized = this.normalizeCalcMemUsedArgs(startAddress, size, FillPattern, MagicValue);
-        if (normalized.addr === 0 || normalized.size === 0) {
+        const { addr, size: scanSize, fill, magic } = this.normalizeCalcMemUsedArgs(startAddress, size, FillPattern, MagicValue);
+        if (addr === 0 || scanSize === 0) {
             return 0;
         }
-        const memData = await this.readMemory(normalized.addr, normalized.size);
-        if (memData === undefined || memData.length < normalized.size) {
+
+        const reservedBytes = fill === magic ? 0 : 4;
+        if (scanSize < reservedBytes) {
             return undefined;
         }
 
-        const k = Math.floor(normalized.size / 4); // number of u32 words
-        if (k <= 0) {
-            return 0;
+        const memData = await this.readMemory(addr, scanSize);
+        if (memData === undefined || memData.length < scanSize) {
+            return undefined;
         }
 
-        const view = new DataView(memData.buffer, memData.byteOffset, memData.byteLength);
-        const readWord = (index: number): number => view.getUint32(index * 4, true);
-        const word0 = readWord(0);
-        const fill = normalized.fill;
-        const magic = normalized.magic;
-
-        let n = 0;
-        if (word0 === magic) {
-            n = 1; // aStk[0] := MAGIC pattern for overflow check.
-            for (; n < k; n += 1) {
-                if (readWord(n) !== fill) {
+        const view = new DataView(memData.buffer, memData.byteOffset, scanSize);
+        const overflow = reservedBytes !== 0 && view.getUint32(0, true) !== magic;
+        let freeBytes = 0;
+        if (!overflow) {
+            let offset = reservedBytes;
+            while (offset + 4 <= scanSize && view.getUint32(offset, true) === fill) {
+                offset += 4;
+            }
+            while (offset < scanSize) {
+                const fillByte = (fill >>> ((offset % 4) * 8)) & 0xFF;
+                if (view.getUint8(offset) !== fillByte) {
                     break;
                 }
+                offset += 1;
             }
+            freeBytes = offset - reservedBytes;
         }
 
-        const usedWords = k - n;
-        const usedBytes = usedWords * 4;
-        const usedPercent = Math.trunc((usedWords * 100) / k);
+        const usedBytes = scanSize - freeBytes;
+        const usedPercent = Math.trunc((usedBytes * 100) / scanSize);
+        const result = (usedBytes & 0xFFFFF) | ((usedPercent & 0xFF) << 20) | (overflow ? 0x80000000 : 0);
 
-        let result = (usedBytes & 0xFFFFF) | ((usedPercent & 0xFF) << 20);
-        if (fill !== magic && word0 !== magic) {
-            result |= (1 << 31); // overflow indicator
-        }
-
-        componentViewerLogger.debug(`calculate Memory Usage: calculated usedBytes=${usedBytes} usedPercent=${usedPercent} overflow=${(result & 0x80000000) !== 0}`);
+        componentViewerLogger.debug(`calculate Memory Usage: calculated usedBytes=${usedBytes} usedPercent=${usedPercent} overflow=${overflow}`);
         return result >>> 0;
     }
 

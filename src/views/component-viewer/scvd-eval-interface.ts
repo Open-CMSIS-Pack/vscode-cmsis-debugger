@@ -468,12 +468,14 @@ export class ScvdEvalInterface implements ModelHost, DataAccessHost, IntrinsicPr
         return found !== undefined ? 1 : 0;
     }
 
-    /* Returns
-    A packed 32-bit integer value that indicates memory usage in bytes, in percent, and memory overflow:
-    Bit 0..19 Used memory in Bytes (how many bytes of FillPattern are overwritten)
-    Bit 20..28 Used memory in percent (how many percent of FillPattern are overwritten)
-    Bit 31 Memory overflow (MagicValue is overwritten)
-    */
+    /**
+     * Free space is the consecutive fill bytes following the reserved magic word.
+     * Pass the same value for both patterns to scan from the base without a reserved word.
+     * The packed result contains used bytes, including the reserved word, in bits 0..19,
+     * the used percentage of the scan range in bits 20..27, and the overflow flag in bit 31.
+     * A mismatched magic word sets overflow and makes the entire range used.
+     * Returns undefined if memory cannot be read or the range contains only part of a required magic word.
+     */
     public async __CalcMemUsed(stackAddress: number, stackSize: number, fillPattern: number, magicValue: number): Promise<number | undefined> {
         const memUsed = await this._debugTarget.calculateMemoryUsage(
             stackAddress,
