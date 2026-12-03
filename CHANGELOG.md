@@ -1,19 +1,26 @@
 # Change Log
 
-## Unreleased
-
 ## 1.11.0
 
 - Pre-release with improvements to trace generation and trace data inspection.
-- Adds Ctrl+F/Cmd+F text search to the Trace Data table, with match highlighting and next/previous navigation across offscreen records.
-- Adds single-cell selection, keyboard navigation, and copy actions for individual values and rows in the Trace Data table.
-- Adds data trace entries from symbols or expressions in the source editor, Watch, and Live Watch views.
-- Improves Trace Generation interaction with a clear button for multi-select controls and retained input focus after pressing Enter.
-- Refreshes trace configuration when project images change, coalesces refresh requests, and prevents stale loads from replacing current configuration.
-- Improves trace validation errors when symbol resolution is unavailable because an ELF file is missing.
-- Adds Cortex-M42 core peripheral and trace capability mappings based on STAR-MC3.
-- Fixes duplicate command registration with the CDT GDB Adapter and duplicate address prefixes in SCVD trace logs.
-- Includes updated pyOCD distribution: details to be added.
+    - Adds Ctrl+F/Cmd+F text search to the Trace Data table, with match highlighting and next/previous navigation across offscreen records.
+    - Adds single-cell selection, keyboard navigation, and copy actions for individual values and rows in the Trace Data table.
+    - Adds data trace entries from symbols or expressions in the source editor, Watch, and Live Watch views' context menus.
+    - Refreshes trace configuration when project images change.
+    - Improves trace validation errors when symbol resolution is unavailable because an ELF file is missing.
+- Adds Cortex-M42 core peripheral and trace capability mappings.
+- Fixes duplicate command registration with the CDT GDB Adapter extension.
+- Includes pyOCD nightly development build of the upcoming v0.47.0 distribution. 
+    - ToDo: details to be added.
+- Includes arm-none-eabi-gdb distribution ([arm-none-eabi-gdb v15.3.1](https://artifacts.tools.arm.com/arm-none-eabi-gdb/15.3.1/)). See the [release notes](https://gitlab.arm.com/tooling/gnu-toolchains-for-arm/-/blob/releases/15.3.rel1/release_notes.md).
+- Minimum extension versions required for CMSIS Debugger v1.11.0 pre-release:
+    - [Arm CMSIS Solution extension v1.74.0](https://marketplace.visualstudio.com/items?itemName=Arm.cmsis-csolution)
+    - [CDT GDB Adapter extension v3.0.0](https://marketplace.visualstudio.com/items?itemName=eclipse-cdt.cdt-gdb-vscode)
+    - [Memory Inspector v1.3.0](https://marketplace.visualstudio.com/items?itemName=eclipse-cdt.memory-inspector)
+    - [Peripheral Inspector v1.11.0](https://marketplace.visualstudio.com/items?itemName=eclipse-cdt.peripheral-inspector)
+    - [Serial Monitor v0.13.1](https://marketplace.visualstudio.com/items?itemName=ms-vscode.vscode-serial-monitor)
+    - [RTOS Views v0.0.18](https://marketplace.visualstudio.com/items?itemName=mcu-debug.rtos-views)
+- See [v1.10.1...v1.11.0](https://github.com/Open-CMSIS-Pack/vscode-cmsis-debugger/compare/v1.10.1...v1.11.0) for the complete list of changes included in this pre-release.
 
 ## 1.10.1
 
