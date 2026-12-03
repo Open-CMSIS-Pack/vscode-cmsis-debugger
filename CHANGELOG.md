@@ -2,8 +2,18 @@
 
 ## Unreleased
 
+## 1.11.0
+
+- Pre-release with improvements to trace generation and trace data inspection.
 - Adds Ctrl+F/Cmd+F text search to the Trace Data table, with match highlighting and next/previous navigation across offscreen records.
+- Adds single-cell selection, keyboard navigation, and copy actions for individual values and rows in the Trace Data table.
+- Adds data trace entries from symbols or expressions in the source editor, Watch, and Live Watch views.
+- Improves Trace Generation interaction with a clear button for multi-select controls and retained input focus after pressing Enter.
+- Refreshes trace configuration when project images change, coalesces refresh requests, and prevents stale loads from replacing current configuration.
+- Improves trace validation errors when symbol resolution is unavailable because an ELF file is missing.
 - Adds Cortex-M42 core peripheral and trace capability mappings based on STAR-MC3.
+- Fixes duplicate command registration with the CDT GDB Adapter and duplicate address prefixes in SCVD trace logs.
+- Includes updated pyOCD distribution: details to be added.
 
 ## 1.10.1
 
