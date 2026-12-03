@@ -8,7 +8,7 @@
     },
     {
         "name": "@tanstack/react-virtual",
-        "version": "3.14.24",
+        "version": "3.14.28",
         "spdx": "MIT",
         "url": "https://github.com/tanstack/react-virtual",
         "license": "https://github.com/tanstack/react-virtual/blob/main/LICENSE"
@@ -103,5 +103,12 @@
         "spdx": "ISC",
         "url": "https://github.com/eemeli/yaml",
         "license": "https://github.com/eemeli/yaml/blob/main/LICENSE"
+    },
+    {
+        "name": "yauzl",
+        "version": "3.4.0",
+        "spdx": "MIT",
+        "url": "https://github.com/thejoshwolfe/yauzl",
+        "license": "https://github.com/thejoshwolfe/yauzl/blob/master/LICENSE"
     }
 ]
