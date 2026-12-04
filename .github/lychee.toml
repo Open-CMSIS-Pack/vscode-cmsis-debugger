@@ -7,7 +7,7 @@ verbose = "info"
 # Interactive progress bar while checking links.
 # Disabled for CI usage
 no_progress = true
-cache = false
+cache = true
 
 accept = [
     "200"
