@@ -213,16 +213,6 @@
         "category": "Live Watch"
       },
       {
-        "command": "cdt.debug.setOutputRadixToDecimal",
-        "title": "Set Output Radix to Decimal",
-        "category": "Live Watch"
-      },
-      {
-        "command": "cdt.debug.setOutputRadixToHex",
-        "title": "Set Output Radix to Hexadecimal",
-        "category": "Live Watch"
-      },
-      {
         "command": "vscode-cmsis-debugger.liveWatch.delete",
         "title": "Delete Expression",
         "icon": "$(close)",
@@ -412,6 +402,21 @@
         "command": "vscode-cmsis-debugger.corePeripherals.resetViewState",
         "title": "Reset View State",
         "category": "Core Peripherals"
+      },
+      {
+        "command": "vscode-cmsis-debugger.traceConfiguration.addFromEditor",
+        "title": "Add to Data Trace",
+        "category": "CMSIS Debugger"
+      },
+      {
+        "command": "vscode-cmsis-debugger.traceConfiguration.addFromDebugView",
+        "title": "Add to Data Trace",
+        "category": "CMSIS Debugger"
+      },
+      {
+        "command": "vscode-cmsis-debugger.traceConfiguration.addFromLiveWatch",
+        "title": "Add to Data Trace",
+        "category": "CMSIS Debugger"
       }
     ],
     "menus": {
@@ -424,6 +429,11 @@
         {
           "command": "vscode-cmsis-debugger.liveWatch.addToLiveWatchFromTextEditor",
           "when": "editorTextFocus",
+          "group": "z_commands"
+        },
+        {
+          "command": "vscode-cmsis-debugger.traceConfiguration.addFromEditor",
+          "when": "editorTextFocus && (editorLangId == c || editorLangId == cpp)",
           "group": "z_commands"
         }
       ],
@@ -450,6 +460,11 @@
         {
           "command": "vscode-cmsis-debugger.liveWatch.addToLiveWatchFromWatchWindow",
           "when": "inDebugMode",
+          "group": "z_commands"
+        },
+        {
+          "command": "vscode-cmsis-debugger.traceConfiguration.addFromDebugView",
+          "when": "inDebugMode && (debugType == gdb || debugType == gdbtarget)",
           "group": "z_commands"
         }
       ],
@@ -651,6 +666,18 @@
         {
           "command": "vscode-cmsis-debugger.reloadCTrace",
           "when": "inDebugMode"
+        },
+        {
+          "command": "vscode-cmsis-debugger.traceConfiguration.addFromEditor",
+          "when": "false"
+        },
+        {
+          "command": "vscode-cmsis-debugger.traceConfiguration.addFromDebugView",
+          "when": "false"
+        },
+        {
+          "command": "vscode-cmsis-debugger.traceConfiguration.addFromLiveWatch",
+          "when": "false"
         }
       ],
       "view/title": [
@@ -834,9 +861,14 @@
           "group": "contextMenuG2@3"
         },
         {
-          "command": "vscode-cmsis-debugger.liveWatch.showInMemoryInspector",
+          "command": "vscode-cmsis-debugger.traceConfiguration.addFromLiveWatch",
           "when": "view == cmsis-debugger.liveWatch",
           "group": "contextMenuG3@1"
+        },
+        {
+          "command": "vscode-cmsis-debugger.liveWatch.showInMemoryInspector",
+          "when": "view == cmsis-debugger.liveWatch",
+          "group": "contextMenuG3@2"
         },
         {
           "command": "cdt.debug.setOutputRadixToDecimal",
@@ -1081,7 +1113,7 @@
   },
   "dependencies": {
     "@open-cmsis-pack/cmsis-common": "^0.2.0",
-    "@tanstack/react-virtual": "3.14.24",
+    "@tanstack/react-virtual": "3.14.28",
     "@vscode/codicons": "0.0.45",
     "react": "18.3.1",
     "react-dom": "18.3.1",
@@ -1092,33 +1124,33 @@
   "devDependencies": {
     "@eclipse-cdt-cloud/vscode-peripheral-inspector": "1.11.0",
     "@eslint/js": "10.0.1",
-    "@open-cmsis-pack/vsce-helper": "0.4.2",
+    "@open-cmsis-pack/vsce-helper": "0.4.3",
     "@types/fs-extra": "11.0.4",
     "@types/jest": "30.0.0",
     "@types/minimist": "1.2.5",
-    "@types/node": "22.20.5",
+    "@types/node": "22.20.7",
     "@types/node-fetch": "2.6.13",
     "@types/react": "18.3.23",
     "@types/react-dom": "18.3.7",
     "@types/vscode": "1.109.0",
     "@types/xml2js": "0.4.14",
     "@types/yargs": "17.0.35",
-    "@typescript-eslint/eslint-plugin": "8.72.1",
-    "@typescript-eslint/parser": "8.72.1",
+    "@typescript-eslint/eslint-plugin": "8.74.0",
+    "@typescript-eslint/parser": "8.74.0",
     "@vscode/debugprotocol": "1.68.0",
-    "@vscode/vsce": "4.1.0",
+    "@vscode/vsce": "4.1.1",
     "css-loader": "7.1.5",
-    "eslint": "10.14.0",
+    "eslint": "10.16.0",
     "eslint-plugin-security": "4.2.1",
     "file-type": "22.3.0",
     "fs-extra": "11.4.1",
-    "glob": "14.0.3",
+    "glob": "14.0.6",
     "globby": "16.2.4",
     "jest": "30.5.2",
-    "jest-html-reporter": "4.4.2",
+    "jest-html-reporter": "4.4.3",
     "lzma-native": "8.0.6",
     "markdown-link-check": "3.15.0",
-    "markdownlint-cli": "0.50.0",
+    "markdownlint-cli": "0.50.1",
     "mini-css-extract-plugin": "2.10.2",
     "minimist": "1.2.8",
     "node-fetch": "3.3.2",
@@ -1129,11 +1161,11 @@
     "ts-loader": "9.6.2",
     "ts-node": "10.9.2",
     "tsx": "4.23.15",
-    "type-fest": "5.10.0",
+    "type-fest": "6.0.3",
     "typescript": "5.9.3",
-    "typescript-eslint": "8.72.1",
-    "webpack": "5.112.2",
-    "webpack-cli": "7.3.0",
+    "typescript-eslint": "8.74.0",
+    "webpack": "5.113.0",
+    "webpack-cli": "7.3.1",
     "yargs": "18.2.0"
   },
   "cmsis": {
@@ -1141,5 +1173,12 @@
     "gdb": "15.3.1",
     "pyts": "Open-CMSIS-Pack/pyTS@1.0.0",
     "ctrace": "Open-CMSIS-Pack/devtools@1.0.1"
+  },
+  "overrides": {
+    "basic-ftp": "6.2.6",
+    "glob": "$glob",
+    "katex": "0.19.1",
+    "minimatch": "11.0.9",
+    "re2js": "2.10.0"
   }
 }

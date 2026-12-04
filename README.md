@@ -725,6 +725,12 @@ trace order.
 
 Use filtering to locate specific records or values within the captured trace.
 
+Press **Ctrl+F** (**Cmd+F** on macOS) and enter text to search the current filtered and sorted table.
+Search is case-insensitive. Visible matches are highlighted, and the current matching cell has a distinct outline.
+With the Find field focused, press **Enter** or **Shift+Enter** to move to the next or previous match.
+You can also use **F3** or **Shift+F3**. Navigation wraps at either end of the table. Press **Escape**
+to close Find. Results update automatically when the table changes.
+
 The meaning of **index** and **value** depends on the trace source that generated the record:
 
 - For DWT data trace, **value** contains the **value** captured when the configured memory location was accessed.

@@ -63,6 +63,9 @@ import { TraceConfigurationRowBuilder } from './trace-configuration-row-builder'
 import { DEFAULT_ITM_PRESCALER } from './trace-configuration-types';
 import { WorkspaceTextFileAdapter } from './workspace-text-file-adapter';
 
+/** Quiet time in milliseconds before refreshing production output after image events. */
+const IMAGE_VALIDATION_DEBOUNCE_MS = 500;
+
 const BUILD_REQUIRED_MESSAGE = 'Build/Rebuild csolution project to enable trace configuration';
 const TRACE_CONFIGURATION_IS_MODIFIED_CONTEXT = 'vscode-cmsis-debugger.traceConfiguration.isModified';
 const TRACE_CONFIGURATION_IS_VALIDATING_CONTEXT = 'vscode-cmsis-debugger.traceConfiguration.isValidating';
@@ -71,6 +74,19 @@ const TRACE_CONFIGURATION_VALIDATION_SUCCEEDED_CONTEXT = 'vscode-cmsis-debugger.
 interface TraceConfigurationSaveTransition {
     readonly file: CTraceYamlFile;
     pendingProductionRunFileEvent?: TraceConfigurationRunFileChangeEvent;
+    pendingImageChange?: vscode.Uri;
+}
+
+/** Retains the build associated with a production refresh from debounce through completion. */
+interface PendingImageValidation {
+    readonly cbuildRunUri: vscode.Uri;
+    readonly timer: ReturnType<typeof setTimeout>;
+}
+
+/** Holds image events until the generated source has been loaded for this build. */
+interface GeneratedFileProcessing {
+    readonly cbuildRunUri: vscode.Uri;
+    imageChanged: boolean;
 }
 
 /**
@@ -100,9 +116,17 @@ export class TraceConfigurationModel {
     private readonly runMessageReader: TraceConfigurationRunMessageReader;
     private saveTransition: TraceConfigurationSaveTransition | undefined;
     private activeSolutionFileName: string | undefined;
+    private refreshPromise: Promise<void> | undefined;
+    private sourceWatcherPausedFor: CTraceYamlFile | undefined;
+    private loadGeneration = 0;
+    private disposed = false;
+    private pendingImageValidation: PendingImageValidation | undefined;
+    private imageValidationVersion = 0;
+    private generatedFileProcessing: GeneratedFileProcessing | undefined;
 
     private set dirty(value: boolean) {
         if (this._dirty !== value) {
+            this.cancelImageValidation(true);
             this._dirty = value;
             void vscode.commands.executeCommand('setContext', TRACE_CONFIGURATION_IS_MODIFIED_CONTEXT, value);
             this.updateValidationContexts();
@@ -215,7 +239,16 @@ export class TraceConfigurationModel {
                 onCurrentFileReloaded: document => this.acceptDiskDocument(document),
                 onCurrentFileReloadFailed: error => this.reportCurrentFileReloadError(error),
                 onGeneratedCBuildRunFileChanged: event => this.refreshProcessorCapabilitiesFromGeneratedCBuildRunFile(event),
-                onCurrentRunFileChanged: event => this.handleCurrentRunFileChanged(event)
+                onCurrentRunFileChanged: event => this.handleCurrentRunFileChanged(event),
+                onActiveSolutionChanged: () => {
+                    this.invalidateLoad();
+                    this.clearCurrentFile();
+                    this.errorMessage = undefined;
+                    this.emptyMessage = BUILD_REQUIRED_MESSAGE;
+                    this.notifyStateChanged();
+                },
+                onImageFilesChanged: uri => this.handleImageFilesChanged(uri),
+                onBuildContextChanged: () => this.cancelImageValidation()
             },
             cbuildRunFileLocator,
             fileWatchManager,
@@ -249,6 +282,9 @@ export class TraceConfigurationModel {
      * compatible with vscode.Disposable.
      */
     public deactivate(): Promise<void> {
+        this.disposed = true;
+        this.invalidateLoad();
+        this.cancelImageValidation();
         this.fileWatcher.dispose();
         this.deactivationPromise ??= this.backup.dispose();
         return this.deactivationPromise;
@@ -269,26 +305,76 @@ export class TraceConfigurationModel {
      * trace files and replaces file-backed state with guidance when tracing is off.
      */
     private async refreshProcessorCapabilitiesFromGeneratedCBuildRunFile(event: GeneratedCBuildRunFileChangeEvent): Promise<void> {
-        try {
-            const result = await this.generatedCTraceFileManager.processGeneratedCBuildRunFileChange(event);
-            switch (result.status) {
-                case 'generated':
-                    await this.loadFile(result.uri.fsPath, !result.conversionRequested);
-                    break;
-                case 'trace-off':
-                    await this.backup.cancelValidationAndFlush();
-                    this.clearCurrentFile();
-                    this.emptyMessage = TRACE_OFF_MESSAGE;
-                    break;
-                case 'deleted':
-                    break;
-            }
-            this.errorMessage = undefined;
-        } catch (error) {
-            this.errorMessage = this.errorToString(error);
-            logger.error(`Trace Configuration: Failed to process generated cbuild-run file change: ${this.errorMessage}`);
-        } finally {
+        if (event.type === 'deleted') {
+            this.cancelImageValidation();
             this.notifyStateChanged();
+            return;
+        }
+        const previousProcessing = this.generatedFileProcessing;
+        const pendingImageChange = this.pendingImageValidation?.cbuildRunUri;
+        this.cancelImageValidation();
+        const processing: GeneratedFileProcessing = {
+            cbuildRunUri: event.uri,
+            imageChanged: (previousProcessing?.imageChanged === true
+                && normalizeFsPath(previousProcessing.cbuildRunUri.fsPath) === normalizeFsPath(event.uri.fsPath))
+                || (pendingImageChange !== undefined
+                    && normalizeFsPath(pendingImageChange.fsPath) === normalizeFsPath(event.uri.fsPath))
+        };
+        this.generatedFileProcessing = processing;
+        try {
+            await this.runFileLoad(async isLoadCurrent => {
+                const isCurrent = () => isLoadCurrent() && this.generatedFileProcessing === processing;
+                const hadUnsavedEdits = this.dirty;
+                const result = await this.generatedCTraceFileManager.processGeneratedCBuildRunFileChange(event, {
+                    isCurrent: isLoadCurrent,
+                    requestConversion: !hadUnsavedEdits
+                });
+                if (!isCurrent()) {
+                    return;
+                }
+                this.errorMessage = undefined;
+                switch (result.status) {
+                    case 'generated':
+                        if (this.dirty && normalizeFsPath(this.ctraceFile?.fileName) === normalizeFsPath(result.uri.fsPath)) {
+                            await this.loadProcessorCapabilities(isCurrent);
+                            if (!isCurrent()) {
+                                return;
+                            }
+                            this.handleImageFilesChanged(event.uri);
+                        } else {
+                            await this.loadFile(result.uri.fsPath, isCurrent, !result.conversionRequested, true);
+                            if (!isCurrent()) {
+                                return;
+                            }
+                            if (hadUnsavedEdits) {
+                                this.handleImageFilesChanged(event.uri);
+                            }
+                        }
+                        break;
+                    case 'trace-off':
+                        await this.backup.cancelValidationAndFlush();
+                        if (!isCurrent()) {
+                            return;
+                        }
+                        this.clearCurrentFile();
+                        this.emptyMessage = TRACE_OFF_MESSAGE;
+                        break;
+                    case 'deleted':
+                        break;
+                }
+                if (isCurrent()) {
+                    this.generatedFileProcessing = undefined;
+                    if (result.status === 'generated' && processing.imageChanged) {
+                        this.handleImageFilesChanged(event.uri);
+                    }
+                }
+            });
+        } catch (error) {
+            this.reportError(error, 'Trace Configuration: Failed to process generated cbuild-run file change');
+        } finally {
+            if (this.generatedFileProcessing === processing) {
+                this.generatedFileProcessing = undefined;
+            }
         }
     }
 
@@ -298,30 +384,64 @@ export class TraceConfigurationModel {
      * flow immediately. Otherwise, an index watcher waits for the first build
      * while any existing .cmsis/*.ctrace.yml file remains available to edit.
      */
-    public async loadInitialFile(): Promise<void> {
-        await this.watchForGeneratedCBuildRunFiles();
-        this.loading = true;
-        this.errorMessage = undefined;
-        this.emptyMessage = undefined;
-        this.notifyStateChanged();
-        try {
-            if (await this.fileWatcher.processActiveCBuildRunFile()) {
+    public loadInitialFile(): Promise<void> {
+        return this.runFileLoad(async isCurrent => {
+            await this.watchForGeneratedCBuildRunFiles();
+            if (!isCurrent()) {
+                return;
+            }
+            if (await this.fileWatcher.processActiveCBuildRunFile() || !isCurrent()) {
                 return;
             }
             const candidate = await this.findInitialCTraceFile();
+            if (!isCurrent()) {
+                return;
+            }
             if (candidate) {
-                await this.loadFile(candidate.fsPath);
+                await this.loadFile(candidate.fsPath, isCurrent);
                 return;
             }
 
             this.clearCurrentFile();
             this.emptyMessage = BUILD_REQUIRED_MESSAGE;
+        }).catch(error => {
+            this.reportError(error, 'Trace Configuration: Failed to load ctrace file');
+        });
+    }
+
+    private invalidateLoad(): void {
+        this.loadGeneration += 1;
+        this.refreshPromise = undefined;
+        this.loading = false;
+    }
+
+    private async runFileLoad(action: (isCurrent: () => boolean) => Promise<void>): Promise<void> {
+        if (this.disposed) {
+            return;
+        }
+        this.invalidateLoad();
+        const generation = this.loadGeneration;
+        const isCurrent = () => !this.disposed && generation === this.loadGeneration;
+        this.loading = true;
+        this.errorMessage = undefined;
+        this.emptyMessage = undefined;
+        this.notifyStateChanged();
+        try {
+            await action(isCurrent);
         } catch (error) {
-            this.errorMessage = this.errorToString(error);
-            logger.error(`Trace Configuration: Failed to load ctrace file: ${this.errorMessage}`);
+            if (isCurrent()) {
+                throw error;
+            }
         } finally {
-            this.loading = false;
-            this.notifyStateChanged();
+            if (isCurrent()) {
+                const pausedFile = this.sourceWatcherPausedFor;
+                this.sourceWatcherPausedFor = undefined;
+                if (pausedFile && this.ctraceFile === pausedFile && !this.dirty) {
+                    this.fileWatcher.watchCurrentFile();
+                }
+                this.loading = false;
+                this.notifyStateChanged();
+            }
         }
     }
 
@@ -340,8 +460,10 @@ export class TraceConfigurationModel {
      * generated project discovery or the build-required empty state.
      */
     private clearCurrentFile(): void {
+        this.cancelImageValidation();
         this.fileWatcher.disposeCurrentFileWatcher();
         this.fileWatcher.disposeCurrentRunFileWatchers();
+        this.sourceWatcherPausedFor = undefined;
         this.ctraceFile = undefined;
         this.activeSolutionFileName = undefined;
         this.processorCapabilities.clear();
@@ -366,26 +488,47 @@ export class TraceConfigurationModel {
      * loadFile creates the CTraceYamlFile wrapper and parses the supplied file.
      * It also assigns internal ctrace references and loads processor trace
      * capabilities so the webview can hide unsupported controls before the first
-     * state snapshot is posted.
+     * state snapshot is posted. Generated-file processing preserves image events
+     * for replay after this load finishes.
      */
-    private async loadFile(fileName: string, requestMissingProductionOutput = true): Promise<void> {
+    private async loadFile(
+        fileName: string,
+        isCurrent: () => boolean,
+        requestMissingProductionOutput = true,
+        preserveImageEvents = false
+    ): Promise<void> {
+        this.cancelImageValidation(preserveImageEvents);
         await this.backup.cancelValidationAndFlush();
+        if (!isCurrent()) {
+            return;
+        }
         const nextFile = new CTraceYamlFile(fileName, new WorkspaceTextFileAdapter());
         const originalDocument = await nextFile.load(fileName);
+        if (!isCurrent()) {
+            return;
+        }
         const backupDocument = await this.backupStore.restore(fileName);
+        if (!isCurrent()) {
+            return;
+        }
+        const activeSolutionFileName = await this.cbuildRunFileLocator.getActiveSolutionFilePath();
+        if (!isCurrent()) {
+            return;
+        }
         const document = backupDocument ?? originalDocument;
         if (backupDocument) {
             nextFile.document = backupDocument;
         }
+        document.assignCTraceRefs();
+        const capabilities = await this.processorCapabilities.resolve(nextFile, isCurrent);
+        if (!isCurrent()) {
+            return;
+        }
         this.fileWatcher.disposeCurrentFileWatcher();
         const previousFileName = this.ctraceFile?.fileName;
         this.ctraceFile = nextFile;
-        this.activeSolutionFileName = await this.cbuildRunFileLocator.getActiveSolutionFilePath();
-        if (normalizeFsPath(previousFileName) !== normalizeFsPath(nextFile.fileName)) {
-            this.acceptReferenceValidationMessages([]);
-        }
-        document.assignCTraceRefs();
-        await this.loadProcessorCapabilities();
+        this.activeSolutionFileName = activeSolutionFileName;
+        this.processorCapabilities.replace(capabilities);
         this.dirty = backupDocument !== undefined;
         this.fileWatcher.watchCurrentRunFiles();
         if (this.dirty) {
@@ -394,6 +537,9 @@ export class TraceConfigurationModel {
             this.fileWatcher.watchCurrentFile();
         }
         this.emptyMessage = undefined;
+        if (normalizeFsPath(previousFileName) !== normalizeFsPath(nextFile.fileName)) {
+            this.acceptReferenceValidationMessages([]);
+        }
         if (backupDocument) {
             this.backup.validateExisting(fileName);
         } else {
@@ -407,8 +553,11 @@ export class TraceConfigurationModel {
      * active ctrace file changes. Keeping this wrapper here makes the file lifecycle code read like a
      * single sequence: load YAML, refresh capabilities, then notify the UI.
      */
-    private async loadProcessorCapabilities(): Promise<void> {
-        await this.processorCapabilities.load();
+    private async loadProcessorCapabilities(isCurrent?: () => boolean): Promise<void> {
+        const generation = this.loadGeneration;
+        const currentFile = this.ctraceFile;
+        await this.processorCapabilities.load(isCurrent ?? (() => !this.disposed
+            && generation === this.loadGeneration && this.ctraceFile === currentFile));
     }
 
     /**
@@ -416,28 +565,43 @@ export class TraceConfigurationModel {
      * async because VS Code users may edit ctrace.yml directly in another editor
      * tab and then ask the webview to reflect the latest file contents.
      */
-    public async refreshFile(): Promise<void> {
-        if (!this.ctraceFile) {
-            await this.loadInitialFile();
-            return;
+    public refreshFile(): Promise<void> {
+        if (this.refreshPromise) {
+            return this.refreshPromise;
         }
-        this.loading = true;
-        this.notifyStateChanged();
-        try {
+        this.cancelImageValidation();
+        const currentFile = this.ctraceFile;
+        const refresh = currentFile ? this.runFileLoad(async isCurrent => {
+            this.sourceWatcherPausedFor = currentFile;
+            this.fileWatcher.disposeCurrentFileWatcher();
             await this.backup.cancelAndWait();
-            await this.backupStore.delete(this.ctraceFile.fileName);
-            const document = await this.ctraceFile.load();
+            if (!isCurrent()) {
+                return;
+            }
+            await this.backupStore.delete(currentFile.fileName);
+            if (!isCurrent()) {
+                return;
+            }
+            const document = await currentFile.load();
+            if (!isCurrent()) {
+                return;
+            }
             document.assignCTraceRefs();
-            await this.loadProcessorCapabilities();
-            this.fileWatcher.watchCurrentFile();
+            await this.loadProcessorCapabilities(isCurrent);
+            if (!isCurrent()) {
+                return;
+            }
             this.dirty = false;
             this.acceptValidationState('idle');
             await this.loadProductionReferenceValidationMessages();
-            this.errorMessage = undefined;
-        } finally {
-            this.loading = false;
-            this.notifyStateChanged();
-        }
+        }) : this.loadInitialFile();
+        const completion = refresh.finally(() => {
+            if (this.refreshPromise === completion) {
+                this.refreshPromise = undefined;
+            }
+        });
+        this.refreshPromise = completion;
+        return completion;
     }
 
     /**
@@ -483,8 +647,16 @@ export class TraceConfigurationModel {
             this.notifyStateChanged();
             return;
         }
+        const currentFile = this.ctraceFile;
+        const generation = this.loadGeneration;
+        const isCurrent = () => !this.disposed && !this.dirty
+            && generation === this.loadGeneration && this.ctraceFile === currentFile
+            && currentFile?.document === document;
         document.assignCTraceRefs();
-        await this.loadProcessorCapabilities();
+        await this.loadProcessorCapabilities(isCurrent);
+        if (!isCurrent()) {
+            return;
+        }
         this.dirty = false;
         this.acceptValidationState('idle');
         this.errorMessage = undefined;
@@ -494,21 +666,23 @@ export class TraceConfigurationModel {
     /** Loads persisted validator messages when no in-memory backup is active. */
     private async loadProductionReferenceValidationMessages(requestMissingProductionOutput = true): Promise<void> {
         const currentFile = this.ctraceFile;
-        if (!currentFile || this.dirty) {
+        const generation = this.loadGeneration;
+        const isCurrent = () => generation === this.loadGeneration
+            && currentFile !== undefined && this.isCurrentRunFileSource(currentFile, 'production');
+        if (!currentFile || !isCurrent()) {
             return;
         }
         try {
             const artifacts = getTraceConfigurationArtifactFileNames(currentFile.fileName);
             const messages = await this.runMessageReader.readIfExists(artifacts.productionCTraceRunFileName);
-            if (messages !== undefined && this.ctraceFile === currentFile && !this.dirty) {
+            if (messages !== undefined && isCurrent()) {
                 this.acceptReferenceValidationMessages(messages);
             } else if (
                 messages === undefined
                 && requestMissingProductionOutput
-                && this.ctraceFile === currentFile
-                && !this.dirty
+                && isCurrent()
             ) {
-                await this.ensureProductionCTraceRunFile(currentFile);
+                this.requestProductionCTraceRunFile(currentFile);
             }
         } catch (error) {
             logger.error('Trace Configuration: Failed to read production ctrace-run validation messages:', error);
@@ -530,15 +704,18 @@ export class TraceConfigurationModel {
     }
 
     /**
-     * Replays production output events that arrived while ctrace.yml was being
-     * saved. New events are coalesced while an earlier event is processed, so
-     * the last watcher notification always observes the committed clean source.
+     * Replays production output and image events after ctrace.yml is committed.
+     * Events are coalesced while earlier output notifications are processed, so
+     * image changes refresh production output without recreating recovery data.
      */
     private async completeSaveTransition(transition: TraceConfigurationSaveTransition): Promise<void> {
         while (this.saveTransition === transition) {
             const event = transition.pendingProductionRunFileEvent;
             if (!event) {
                 this.saveTransition = undefined;
+                if (transition.pendingImageChange && this.ctraceFile === transition.file) {
+                    this.handleImageFilesChanged(transition.pendingImageChange);
+                }
                 return;
             }
             delete transition.pendingProductionRunFileEvent;
@@ -549,6 +726,7 @@ export class TraceConfigurationModel {
     /** Applies a watcher event after save-transition buffering is resolved. */
     private async processCurrentRunFileChanged(event: TraceConfigurationRunFileChangeEvent): Promise<void> {
         const currentFile = this.ctraceFile;
+        const generation = this.loadGeneration;
         const expectsBackup = this.dirty;
         if (!currentFile || (event.kind === 'backup') !== expectsBackup) {
             return;
@@ -561,6 +739,8 @@ export class TraceConfigurationModel {
             const messages = await this.runMessageReader.readIfExists(event.uri.fsPath);
             if (
                 messages !== undefined
+                && !this.disposed
+                && generation === this.loadGeneration
                 && this.ctraceFile === currentFile
                 && this.dirty === expectsBackup
                 && (event.kind === 'backup') === this.dirty
@@ -585,21 +765,86 @@ export class TraceConfigurationModel {
             }
             return;
         }
-        await this.ensureProductionCTraceRunFile(currentFile);
+        this.requestProductionCTraceRunFile(currentFile);
     }
 
-    private async ensureProductionCTraceRunFile(currentFile: CTraceYamlFile): Promise<void> {
-        await this.generatedCTraceFileManager.ensureProductionCTraceRunFile(
+    private requestProductionCTraceRunFile(currentFile: CTraceYamlFile): void {
+        const generation = this.loadGeneration;
+        void this.generatedCTraceFileManager.ensureProductionCTraceRunFile(
             vscode.Uri.file(currentFile.fileName),
-            { isCurrent: () => this.isCurrentRunFileSource(currentFile, 'production') }
-        );
+            { isCurrent: () => generation === this.loadGeneration && this.isCurrentRunFileSource(currentFile, 'production') }
+        ).catch(error => {
+            logger.error('Trace Configuration: Failed to request production ctrace-run output:', error);
+        });
+    }
+
+    /** Revalidates the latest edits or debounces a guarded refresh of production output. */
+    private handleImageFilesChanged(cbuildRunUri: vscode.Uri): void {
+        if (this.saveTransition && this.saveTransition.file === this.ctraceFile) {
+            this.saveTransition.pendingImageChange = cbuildRunUri;
+            return;
+        }
+        if (this.generatedFileProcessing) {
+            if (normalizeFsPath(this.generatedFileProcessing.cbuildRunUri.fsPath) === normalizeFsPath(cbuildRunUri.fsPath)) {
+                this.generatedFileProcessing.imageChanged = true;
+            }
+            return;
+        }
+        this.cancelImageValidation();
+        const currentFile = this.ctraceFile;
+        if (!currentFile?.document) {
+            return;
+        }
+        if (this.dirty) {
+            this.backup.schedule(currentFile.fileName, currentFile.document.toString());
+            return;
+        }
+
+        const version = this.imageValidationVersion;
+        const generation = this.loadGeneration;
+        const isCurrent = () => version === this.imageValidationVersion
+            && generation === this.loadGeneration
+            && this.isCurrentRunFileSource(currentFile, 'production');
+        const timer = setTimeout(async () => {
+            try {
+                await this.generatedCTraceFileManager.ensureProductionCTraceRunFile(vscode.Uri.file(currentFile.fileName), {
+                    cbuildRunUri,
+                    force: true,
+                    isCurrent
+                });
+                if (isCurrent()) {
+                    await this.loadProductionReferenceValidationMessages(false);
+                }
+            } finally {
+                if (this.pendingImageValidation === pendingValidation) {
+                    this.pendingImageValidation = undefined;
+                }
+            }
+        }, IMAGE_VALIDATION_DEBOUNCE_MS);
+        const pendingValidation: PendingImageValidation = { cbuildRunUri, timer };
+        this.pendingImageValidation = pendingValidation;
+    }
+
+    /** Invalidates delayed image work, optionally retaining buffered events for the current file transition. */
+    private cancelImageValidation(preserveImageEvents = false): void {
+        if (!preserveImageEvents) {
+            this.generatedFileProcessing = undefined;
+            if (this.saveTransition) {
+                delete this.saveTransition.pendingImageChange;
+            }
+        }
+        this.imageValidationVersion += 1;
+        if (this.pendingImageValidation) {
+            clearTimeout(this.pendingImageValidation.timer);
+            this.pendingImageValidation = undefined;
+        }
     }
 
     private isCurrentRunFileSource(
         currentFile: CTraceYamlFile,
         kind: TraceConfigurationRunFileChangeEvent['kind']
     ): boolean {
-        return this.ctraceFile === currentFile && (kind === 'backup') === this.dirty;
+        return !this.disposed && this.ctraceFile === currentFile && (kind === 'backup') === this.dirty;
     }
 
     /**
@@ -629,15 +874,8 @@ export class TraceConfigurationModel {
         if (!TraceConfigurationModel.isCTraceFileName(fileName)) {
             throw new Error('Please select a *.ctrace.yml, or *.ctrace.yaml file.');
         }
-        this.loading = true;
-        this.notifyStateChanged();
-        try {
-            await this.loadFile(fileName);
-            this.errorMessage = undefined;
-        } finally {
-            this.loading = false;
-            this.notifyStateChanged();
-        }
+        this.fileWatcher.invalidatePendingGeneratedChanges();
+        await this.runFileLoad(isCurrent => this.loadFile(fileName, isCurrent));
     }
 
     /**
@@ -792,6 +1030,65 @@ export class TraceConfigurationModel {
      * further in YAML if needed.
      */
     public async addItem(pathToUpdate: (string | number)[], addChildKind: NonNullable<TraceConfigurationRow['addChildKind']>): Promise<void> {
+        await this.appendItem(pathToUpdate, this.createNewItem(addChildKind));
+    }
+
+    /** Adds an unsaved write-trace entry, asking for a processor when several support Data Trace. */
+    public async addDataTraceExpression(expression: string): Promise<void> {
+        const location = expression.trim();
+        if (!location) {
+            return;
+        }
+
+        if (!this.dirty) {
+            await this.reloadCurrentFileIfChanged();
+        }
+        const file = this.requireFile();
+        const document = this.requireDocument();
+        const setup = document.yaml.getItem(['ctrace', 'setup']);
+        const targets: { label: string; path: (string | number)[] }[] = [];
+
+        if (isYamlSequenceItem(setup)) {
+            setup.getChildren().forEach((processor, index) => {
+                if (!isYamlMapItem(processor)) {
+                    return;
+                }
+
+                const processorPath = ['ctrace', 'setup', index];
+                const capabilities = this.processorCapabilities.getForPath(processorPath);
+                if (capabilities && (!capabilities.supportsTrace || capabilities.dwtComparators === 0)) {
+                    return;
+                }
+
+                targets.push({
+                    label: this.processorCapabilities.getProcessorNameForPath(processorPath) ?? `Processor ${index + 1}`,
+                    path: [...processorPath, 'data']
+                });
+            });
+        } else {
+            targets.push({ label: 'Data Trace', path: ['ctrace', 'data'] });
+        }
+
+        if (targets.length === 0) {
+            throw new Error('No processor in the current trace configuration supports Data Trace.');
+        }
+
+        const target = targets.length === 1 ? targets[0] : await vscode.window.showQuickPick(targets, {
+            title: 'Add to Data Trace',
+            placeHolder: 'Select the processor for the new Data Trace entry'
+        });
+        if (!target) {
+            return;
+        }
+        if (this.ctraceFile !== file || file.document !== document) {
+            throw new Error('The trace configuration changed. Add the expression again.');
+        }
+
+        await this.appendItem(target.path, { ...this.createNewItem('data'), location });
+    }
+
+    /** Appends a trace item through the shared freshness, comparator, focus, and validation flow. */
+    private async appendItem(pathToUpdate: (string | number)[], item: object): Promise<void> {
         const document = await this.requireFreshDocumentForEdit();
         if (!document) {
             return;
@@ -802,7 +1099,7 @@ export class TraceConfigurationModel {
             return;
         }
         const newItemIndex = this.getNextSequenceIndex(document, pathToUpdate);
-        document.yaml.append(pathToUpdate, this.createNewItem(addChildKind));
+        document.yaml.append(pathToUpdate, item);
         this.expandPath(pathToUpdate);
         this.focusedRowId = this.pathToId([...pathToUpdate, newItemIndex]);
         await this.acceptInMemoryEdit();
@@ -819,7 +1116,7 @@ export class TraceConfigurationModel {
             if (!matchingFile) {
                 return false;
             }
-            await this.loadFile(matchingFile.fsPath);
+            await this.openFile(matchingFile.fsPath);
         }
         const file = this.ctraceFile;
         if (!file?.document) {
@@ -1102,10 +1399,14 @@ export class TraceConfigurationModel {
             file.document.assignCTraceRefs();
         }
         const backupContents = file.document?.toString();
-        await this.backup.cancelAndWait();
         const saveTransition: TraceConfigurationSaveTransition = { file };
+        if (this.pendingImageValidation) {
+            saveTransition.pendingImageChange = this.pendingImageValidation.cbuildRunUri;
+        }
+        this.cancelImageValidation();
         this.saveTransition = saveTransition;
         try {
+            await this.backup.cancelAndWait();
             await this.backupStore.delete(file.fileName);
             await file.save();
         } catch (error) {
@@ -1199,7 +1500,9 @@ export class TraceConfigurationModel {
      * visible; the provider decides whether there is somewhere to post it.
      */
     private notifyStateChanged(): void {
-        this.onDidChange();
+        if (!this.disposed) {
+            this.onDidChange();
+        }
     }
 
     /**
