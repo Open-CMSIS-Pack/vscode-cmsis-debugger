@@ -303,57 +303,112 @@ describe('scvd-debug-target', () => {
         await expect(target.readMemory(0x10, 4)).resolves.toBeUndefined();
     });
 
-    it('calculates memory usage and overflow bit', async () => {
-        const packWords = (...words: number[]) => {
-            const bytes = new Uint8Array(words.length * 4);
-            const view = new DataView(bytes.buffer);
-            words.forEach((word, index) => view.setUint32(index * 4, word >>> 0, true));
-            return bytes;
-        };
-
-        class MemTarget extends ScvdDebugTarget {
-            constructor(private readonly data: Uint8Array) { super(); }
-            async readMemory(): Promise<Uint8Array | undefined> {
-                return this.data;
-            }
-        }
-
+    describe('calculateMemoryUsage', () => {
+        const address = 0x1000;
         const fill = 0xCCCCCCCC;
         const magic = 0xE25A2EA5;
+        const magicBytes = [0xA5, 0x2E, 0x5A, 0xE2];
 
-        // Magic at start, remaining fill => 0 used, 0%, no overflow
-        const clean = new MemTarget(packWords(magic, fill));
-        const cleanResult = await clean.calculateMemoryUsage(0x1000, 8, fill, magic);
-        expect(cleanResult).toBe(0);
+        it.each([
+            {
+                name: 'reserves the magic word when all following fill is intact',
+                bytes: [...magicBytes, 0xCC, 0xCC, 0xCC, 0xCC],
+                fillPattern: fill, magicValue: magic, freeBytes: 4, overflow: false,
+            },
+            {
+                name: 'reports zero free bytes for an intact magic word with no remaining fill',
+                bytes: [...magicBytes, 0x11, 0x11, 0x11, 0x11],
+                fillPattern: fill, magicValue: magic, freeBytes: 0, overflow: false,
+            },
+            {
+                name: 'reports zero free bytes when the range contains only the magic word',
+                bytes: magicBytes,
+                fillPattern: fill, magicValue: magic, freeBytes: 0, overflow: false,
+            },
+            {
+                name: 'reports overflow for a missing magic word even when fill is intact',
+                bytes: [0xCC, 0xCC, 0xCC, 0xCC, 0xCC],
+                fillPattern: fill, magicValue: magic, freeBytes: 0, overflow: true,
+            },
+            {
+                name: 'reports overflow when both magic and fill are absent',
+                bytes: [0x11, 0x11, 0x11, 0x11, 0x11],
+                fillPattern: fill, magicValue: magic, freeBytes: 0, overflow: true,
+            },
+            {
+                name: 'counts the matching bytes at the base without a separate magic word',
+                bytes: [0xCC, 0xCC, 0x11, 0xCC],
+                fillPattern: fill, magicValue: fill, freeBytes: 2, overflow: false,
+            },
+            {
+                name: 'reports zero free bytes without overflow when neither fill nor a guard is present',
+                bytes: [0x11, 0x11, 0x11, 0x11],
+                fillPattern: fill, magicValue: fill, freeBytes: 0, overflow: false,
+            },
+            {
+                name: 'counts an all-zero range shorter than a word as completely free',
+                bytes: [0, 0, 0],
+                fillPattern: 0, magicValue: 0, freeBytes: 3, overflow: false,
+            },
+            {
+                name: 'detects a nonzero byte in a zero-filled range with no guard',
+                bytes: [0, 0, 1, 0],
+                fillPattern: 0, magicValue: 0, freeBytes: 2, overflow: false,
+            },
+            {
+                name: 'accepts zero as a magic value distinct from the fill pattern',
+                bytes: [0, 0, 0, 0, 0xCC],
+                fillPattern: fill, magicValue: 0, freeBytes: 1, overflow: false,
+            },
+            {
+                name: 'accepts zero as a fill pattern following a separate magic word',
+                bytes: [...magicBytes, 0, 0, 0, 1],
+                fillPattern: 0, magicValue: magic, freeBytes: 3, overflow: false,
+            },
+            {
+                name: 'checks the trailing bytes of a little-endian fill pattern',
+                bytes: [0xD4, 0xC3, 0xB2, 0xA1, 0xD4, 0xC3, 0xA1],
+                fillPattern: 0xA1B2C3D4, magicValue: 0xA1B2C3D4, freeBytes: 6, overflow: false,
+            },
+        ])('$name', async ({ bytes, fillPattern, magicValue, freeBytes, overflow }) => {
+            const target = new ScvdDebugTarget();
+            const data = Uint8Array.of(0xFF, ...bytes, 0xFF).subarray(1);
+            const size = bytes.length;
+            const readMemory = jest.spyOn(target, 'readMemory').mockResolvedValue(data);
+            const usedBytes = size - freeBytes;
+            const usedPercent = Math.trunc(usedBytes * 100 / size);
+            const expected = (usedBytes | (usedPercent << 20) | (overflow ? 0x80000000 : 0)) >>> 0;
 
-        // Magic at start, one word used
-        const used = new MemTarget(packWords(magic, 0x11111111));
-        const usedResult = await used.calculateMemoryUsage(0x1000, 8, fill, magic);
-        expect(usedResult).toBeDefined();
-        expect((usedResult as number) & 0xFFFFF).toBe(4);
-        expect(((usedResult as number) >> 20) & 0xFF).toBe(50);
-        expect(((usedResult as number) >>> 31) & 1).toBe(0);
+            await expect(target.calculateMemoryUsage(address, size, fillPattern, magicValue)).resolves.toBe(expected);
+            expect(readMemory.mock.calls).toEqual([[address, size]]);
+        });
 
-        // Magic overwritten at start => overflow and 100% used
-        const overflow = new MemTarget(packWords(0xDEADBEEF, fill));
-        const overflowResult = await overflow.calculateMemoryUsage(0x1000, 8, fill, magic);
-        expect(overflowResult).toBeDefined();
-        expect((overflowResult as number) & 0xFFFFF).toBe(8);
-        expect(((overflowResult as number) >> 20) & 0xFF).toBe(100);
-        expect(((overflowResult as number) >>> 31) & 1).toBe(1);
+        it('returns no result for a failed or incomplete read', async () => {
+            const target = new ScvdDebugTarget();
+            jest.spyOn(target, 'readMemory')
+                .mockResolvedValueOnce(undefined)
+                .mockResolvedValueOnce(Uint8Array.from(magicBytes));
 
-        // No data path
-        const noData = new MemTarget(undefined as unknown as Uint8Array);
-        await expect(noData.calculateMemoryUsage(0x1000, 4, fill, magic)).resolves.toBeUndefined();
+            await expect(target.calculateMemoryUsage(address, 8, fill, magic)).resolves.toBeUndefined();
+            await expect(target.calculateMemoryUsage(address, 8, fill, magic)).resolves.toBeUndefined();
+        });
 
-        // Fill equals magic: overflow bit must stay clear even if first word mismatches
-        const fillIsMagic = new MemTarget(packWords(0x12345678, fill));
-        const fillIsMagicResult = await fillIsMagic.calculateMemoryUsage(0x1000, 8, fill, fill);
-        expect(((fillIsMagicResult as number) >>> 31) & 1).toBe(0);
+        it('returns no result when the scan range cannot contain the expected magic word', async () => {
+            const target = new ScvdDebugTarget();
+            const readMemory = jest.spyOn(target, 'readMemory');
 
-        // Address/size guard returns 0
-        await expect(clean.calculateMemoryUsage(0, 8, fill, magic)).resolves.toBe(0);
-        await expect(clean.calculateMemoryUsage(0x1000, 0, fill, magic)).resolves.toBe(0);
+            await expect(target.calculateMemoryUsage(address, 3, fill, magic)).resolves.toBeUndefined();
+            expect(readMemory).not.toHaveBeenCalled();
+        });
+
+        it('returns zero usage for a zero address or size without reading memory', async () => {
+            const target = new ScvdDebugTarget();
+            const readMemory = jest.spyOn(target, 'readMemory');
+
+            await expect(target.calculateMemoryUsage(0, 8, fill, magic)).resolves.toBe(0);
+            await expect(target.calculateMemoryUsage(address, 0, fill, magic)).resolves.toBe(0);
+            expect(readMemory).not.toHaveBeenCalled();
+        });
     });
 
     it('reads string from pointer and registers', async () => {

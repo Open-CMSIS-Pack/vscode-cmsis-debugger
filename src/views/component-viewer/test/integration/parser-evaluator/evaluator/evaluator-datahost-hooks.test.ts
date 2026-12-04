@@ -388,19 +388,19 @@ describe('evaluator data host hooks', () => {
         const magicBytes = 4;
         const corruptBytes = new Uint8Array([0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77]);
         const cases = [
-            { name: 'free 0 bytes', size: 12, data: makeFreeBytesData(0), usedBytes: 8, overflow: 0 },
-            { name: 'free 1 bytes', size: 12, data: makeFreeBytesData(1), usedBytes: 8, overflow: 0 },
-            { name: 'free 2 bytes', size: 12, data: makeFreeBytesData(2), usedBytes: 8, overflow: 0 },
-            { name: 'free 3 bytes', size: 12, data: makeFreeBytesData(3), usedBytes: 8, overflow: 0 },
-            { name: 'free 4 bytes', size: 12, data: makeFreeBytesData(4), usedBytes: 4, overflow: 0 },
-            { name: 'free 5 bytes', size: 12, data: makeFreeBytesData(5), usedBytes: 4, overflow: 0 },
+            { name: 'free 0 bytes', size: 12, data: makeFreeBytesData(0), usedBytes: 12, overflow: 0 },
+            { name: 'free 1 byte', size: 12, data: makeFreeBytesData(1), usedBytes: 11, overflow: 0 },
+            { name: 'free 2 bytes', size: 12, data: makeFreeBytesData(2), usedBytes: 10, overflow: 0 },
+            { name: 'free 3 bytes', size: 12, data: makeFreeBytesData(3), usedBytes: 9, overflow: 0 },
+            { name: 'free 4 bytes', size: 12, data: makeFreeBytesData(4), usedBytes: 8, overflow: 0 },
+            { name: 'free 5 bytes', size: 12, data: makeFreeBytesData(5), usedBytes: 7, overflow: 0 },
             { name: 'magic partially corrupted', size: 12, data: makeFreeBytesData(4, 1), usedBytes: 12, overflow: 1 },
-            { name: 'all free', size: 8, data: packWords(magic, fill), usedBytes: 0, overflow: 0 },
-            { name: 'all used', size: 8, data: packWords(magic, 0x11111111), usedBytes: 4, overflow: 0 },
+            { name: 'all bytes after magic free', size: 8, data: packWords(magic, fill), usedBytes: 4, overflow: 0 },
+            { name: 'all bytes after magic used', size: 8, data: packWords(magic, 0x11111111), usedBytes: 8, overflow: 0 },
             { name: 'overflow', size: 8, data: packWords(0xDEADBEEF, fill), usedBytes: 8, overflow: 1 },
             { name: 'magic corrupted with usage', size: 8, data: packWords(0xDEADBEEF, 0x11111111), usedBytes: 8, overflow: 1 },
             { name: 'fill equals magic', size: 8, data: packWords(0x11111111, magic), usedBytes: 8, overflow: 0, fillOverride: magic },
-            { name: 'non-multiple size', size: 10, data: packWords(magic, fill, fill), usedBytes: 0, overflow: 0 },
+            { name: 'non-multiple size', size: 10, data: packWords(magic, fill, fill), usedBytes: 4, overflow: 0 },
         ];
 
         for (const testCase of cases) {
