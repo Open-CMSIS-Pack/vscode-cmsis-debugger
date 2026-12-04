@@ -1,11 +1,11 @@
 # TPIP Report for vscode-cmsis-debugger
 
-Generated for release: 1.10.1
+Generated for release: 1.11.0
 
 | *Package* | *Version* | *Repository* | *License* |
 |---|---|---|---|
 | @open-cmsis-pack/cmsis-common | 0.2.0 | https://github.com/Open-CMSIS-Pack/vscode-cmsis-solution/tree/main/packages/cmsis-common | [Apache-2.0](https://github.com/Open-CMSIS-Pack/vscode-cmsis-solution/blob/main/LICENSE) |
-| @tanstack/react-virtual | 3.14.24 | https://github.com/tanstack/react-virtual | [MIT](https://github.com/tanstack/react-virtual/blob/main/LICENSE) |
+| @tanstack/react-virtual | 3.14.28 | https://github.com/tanstack/react-virtual | [MIT](https://github.com/tanstack/react-virtual/blob/main/LICENSE) |
 | @vscode/codicons | 0.0.45 | https://github.com/microsoft/vscode-codicons | [CC-BY-4.0](https://github.com/microsoft/vscode-codicons/blob/main/LICENSE) |
 | arm-none-eabi-gdb | 15.3.1 | https://artifacts.tools.arm.com/arm-none-eabi-gdb/15.3.1/ | [GPL-3.0-or-later](https://gitlab.arm.com/tooling/gnu-toolchains-for-arm/-/blob/releases/15.3.rel1/EULA.txt) |
 | ctrace | 1.0.1 | https://github.com/Open-CMSIS-Pack/devtools/tree/main/tools/ctrace | [Apache-2.0](https://github.com/Open-CMSIS-Pack/devtools/blob/tools/ctrace/1.0.1/LICENSE) |
@@ -19,3 +19,4 @@ Generated for release: 1.10.1
 | vscode-uri | 3.2.0 | https://github.com/microsoft/vscode-uri | [MIT](https://github.com/microsoft/vscode-uri/blob/main/LICENSE.md) |
 | xml2js | 0.6.2 | https://github.com/Leonidas-from-XIV/node-xml2js | [MIT](https://github.com/Leonidas-from-XIV/node-xml2js/blob/master/LICENSE) |
 | yaml | 2.9.1 | https://github.com/eemeli/yaml | [ISC](https://github.com/eemeli/yaml/blob/main/LICENSE) |
+| yauzl | 3.4.0 | https://github.com/thejoshwolfe/yauzl | [MIT](https://github.com/thejoshwolfe/yauzl/blob/master/LICENSE) |
