@@ -33,12 +33,11 @@ interface TreeRowProps {
 
 const INDENT_PX = 16;
 
-function buildTooltip(head: string | undefined, body: string | undefined): TooltipContent | undefined {
-    const bodyLines = body ? body.split(/,\s*/) : undefined;
-    if (!head && !bodyLines) {
-        return undefined;
+function buildTooltip(head: string | undefined, body: FlatRow['tooltipBody']): TooltipContent | undefined {
+    if (!body) {
+        return head ? { head } : undefined;
     }
-    return { head, bodyLines };
+    return { head, bodyLines: typeof body === 'string' ? body.split(/,\s*/) : body };
 }
 
 function TreeRowInner({ row, lockable, lockTooltip, unlockTooltip, selected, onToggle, onLock, onSelect, onTooltipEnter, onTooltipLeave }: TreeRowProps): React.ReactElement {

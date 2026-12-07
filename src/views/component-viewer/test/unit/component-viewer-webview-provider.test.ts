@@ -242,6 +242,7 @@ describe('ComponentViewerWebviewProvider', () => {
         expect(msg?.rows[0].name).toBe('MyName');
         expect(msg?.rows[0].value).toBe('MyVal');
         expect(msg?.rows[0].id).toBe('r1');
+        expect(msg?.rows[0]).not.toHaveProperty('tooltipBody');
     });
 
     it('includes children of expanded nodes', async () => {
@@ -263,13 +264,20 @@ describe('ComponentViewerWebviewProvider', () => {
         expect(rows.some(r => r.name === 'Child')).toBe(true);
     });
 
-    it('does not include children of collapsed nodes', async () => {
-        const child = makeGui({ getGuiName: () => 'HiddenChild', getGuiId: () => 'c1' });
+    it('shows only immediate children in the tooltip of a collapsed row', async () => {
+        const child = makeGui({
+            getGuiName: () => 'Flags',
+            getGuiValue: () => 'zero, carry',
+            hasGuiChildren: () => true,
+            getGuiChildren: () => [makeGui({ getGuiName: () => 'Grandchild' })],
+        });
+        const nameOnly = makeGui({ getGuiName: () => 'Details', getGuiValue: () => undefined });
+        const valueOnly = makeGui({ getGuiName: () => undefined, getGuiValue: () => '0' });
         const parent = makeGui({
             getGuiName: () => 'Parent',
             getGuiId: () => 'p1',
             hasGuiChildren: () => true,
-            getGuiChildren: () => [child],
+            getGuiChildren: () => [child, nameOnly, valueOnly],
         });
         dataProvider.setRoots([parent]);
         // Not expanded
@@ -278,17 +286,20 @@ describe('ComponentViewerWebviewProvider', () => {
         webviewProvider.resolveWebviewView(view, {} as never, {} as never);
         await flush();
         const rows = getLastUpdateMessage()?.rows ?? [];
-        expect(rows.some(r => r.name === 'Parent')).toBe(true);
-        expect(rows.some(r => r.name === 'HiddenChild')).toBe(false);
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({
+            name: 'Parent', expanded: false, tooltipBody: ['Flags: zero, carry', 'Details', '0'],
+        });
     });
 
     it('auto-expands filtered terms in serialized rows', async () => {
         const child = makeGui({ getGuiName: () => 'MatchChild', getGuiId: () => 'c1' });
+        const hidden = makeGui({ getGuiName: () => 'Priority', getGuiValue: () => '128', getGuiId: () => 'c2' });
         const parent = makeGui({
             getGuiName: () => 'Parent',
             getGuiId: () => 'p1',
             hasGuiChildren: () => true,
-            getGuiChildren: () => [child],
+            getGuiChildren: () => [child, hidden],
         });
         dataProvider.setRoots([parent]);
         dataProvider.setFilter('MatchChild');
@@ -297,8 +308,8 @@ describe('ComponentViewerWebviewProvider', () => {
         webviewProvider.resolveWebviewView(view, {} as never, {} as never);
         await flush();
         const rows = getLastUpdateMessage()?.rows ?? [];
-        expect(rows.find(r => r.name === 'Parent')?.expanded).toBe(true);
-        expect(rows.some(r => r.name === 'MatchChild')).toBe(true);
+        expect(rows.map(row => row.name)).toEqual(['Parent', 'MatchChild']);
+        expect(rows[0]).toMatchObject({ expanded: true, tooltipBody: ['MatchChild: Value', 'Priority: 128'] });
     });
 
     it('sends a new update message when refresh() is called', async () => {

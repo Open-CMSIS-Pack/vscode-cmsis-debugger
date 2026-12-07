@@ -204,9 +204,10 @@ export class ComponentViewerWebviewProvider implements vscode.WebviewViewProvide
             if (!rawId) {
                 continue;
             }
-            const hasChildren = node.hasGuiChildren();
+            const children = node.getGuiChildren();
+            const hasChildren = children.length > 0;
             const expanded = hasChildren && this._dataProvider.isExpanded(node);
-            result.push({
+            const row: FlatRow = {
                 id: rawId,
                 depth,
                 hasChildren,
@@ -215,10 +216,20 @@ export class ComponentViewerWebviewProvider implements vscode.WebviewViewProvide
                 value: node.getGuiValue() ?? '',
                 lockEnabled: node.isRootInstance ?? false,
                 locked: node.isLocked ?? false,
-            });
+            };
+            if (hasChildren) {
+                // Use the model so collapsed and filtered children appear in the hover.
+                const lines = children.map(child =>
+                    [child.getGuiName(), child.getGuiValue()].filter(Boolean).join(': ')
+                ).filter(Boolean);
+                if (lines.length > 0) {
+                    row.tooltipBody = lines;
+                }
+            }
+            result.push(row);
             if (expanded) {
-                const children = this._dataProvider.getChildren(node);
-                result.push(...this.serializeNodes(children, depth + 1));
+                const visibleChildren = this._dataProvider.getChildren(node);
+                result.push(...this.serializeNodes(visibleChildren, depth + 1));
             }
         }
         return result;

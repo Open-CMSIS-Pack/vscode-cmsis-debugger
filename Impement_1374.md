@@ -44,16 +44,16 @@ The filter button is a native VS Code view-title command with a static title. Th
 - First verify whether the supported VS Code API can attach dynamic hover text to that specific button. If it cannot, agree on the alternative placement before moving the control or adding a filter indicator inside the webview.
 - On the agreed control, hover should show the exact applied expression after editing and after restoring the view. Clearing the filter should remove the old expression. Cancelling an edit should retain the previously applied expression.
 
-### 4. Show raw register values on hover
+### 4. Preview direct children on hover
 
-The tree-table webview already accepts a tooltip heading and body. The component viewer currently sends the formatted name and value. The NVIC description has access to the register data needed to build a separate hover string. [Provider](src/views/component-viewer/component-viewer-webview-provider.ts) · [Tree row rendering](src/webviews/tree-table/src/tree-row.tsx)
+The first implementation applies to all rows in Component Viewer and Core Peripherals. The row name heads the tooltip. Its body lists the immediate children in model order, one line per child, using the name and value already formatted by SCVD. For an NVIC interrupt this exposes Index, Enable, Pending, Active and Priority while the row is collapsed. [Provider](src/views/component-viewer/component-viewer-webview-provider.ts) · [Tree row rendering](src/webviews/tree-table/src/tree-row.tsx)
 
-- For an external IRQ, include the source register names, indices and hex values for its ISER, ISPR and IABR words and its IPR byte. Show enough information to identify the IRQ's bit in each word. For a system exception, show only the registers that supply its displayed state.
-- Carry the hover text from the SCVD evaluation through the GUI model to the existing tooltip body. Use the same sampled values as the visible row. Rows without custom hover content should keep their existing tooltip.
+- Read the direct children from the evaluated tree so expansion and filtering do not affect the preview. Keep commas in each child's value on the same line. Leaf rows and rows whose children have no display text use the existing row tooltip.
+- Raw register words that the SCVD does not expose as children remain a separate request. A future NVIC hover for those values would need their source register names, indices and sampled hex values.
 
 ## Validation
 
 1. Assert that disabled/pending and enabled/active fixtures show `E 0, P 1, A 0` and `E 1, P 0, A 1` respectively, alongside priority. Cover a programmable system exception and a fixed-priority exception. Include external IRQs 31 and 32 to exercise the register-word boundary in the hover output.
 2. Extend the shared filter tests with the original query and mixed IRQ states. Exercise ordinary multi-word search and ancestor visibility in the existing suite.
-3. Check that the component viewer provider sends the expected tooltip body. Exercise filter edit, cancel, clear and restore at the selected UI control.
+3. Check the hover on collapsed rows, leaves and filtered trees. Verify child order, a value containing a comma, and exclusion of grandchildren. For the separate filter-control request, exercise edit, cancel, clear and restore.
 4. Run the focused Jest suites, then `npm run build` and `npm test`. In a debugger session, compare a known configured IRQ priority and raw register values with the collapsed row and hover. Apply `enabled: yes` with a disabled, pending IRQ present.
