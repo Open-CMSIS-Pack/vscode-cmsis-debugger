@@ -707,31 +707,40 @@ describe('ComponentViewerTreeDataProvider', () => {
             expect(provider.getChildren()).toEqual([root]);
         });
 
-        it('matches fuzzy with multiple space-separated tokens', () => {
-            const root1 = makeGui({ getGuiName: () => 'External Interrupt', getGuiId: () => 'r1' });
-            const root2 = makeGui({ getGuiName: () => 'Internal Timer', getGuiId: () => 'r2' });
-            const root3 = makeGui({ getGuiName: () => 'External Timer', getGuiId: () => 'r3' });
-            provider.setRoots([root1, root2, root3]);
+        it.each(['E 1', 'p 0', 'A 0'])('matches the contiguous status text %s within one cell', query => {
+            const enabled = makeGui({ getGuiId: () => 'irq1', getGuiValue: () => 'E 1, P 0, A 0' });
+            const active = makeGui({ getGuiName: () => 'Active', getGuiValue: () => '1' });
+            const disabled = makeGui({
+                getGuiId: () => 'irq2',
+                getGuiValue: () => 'E 0, P 1, A 1',
+                hasGuiChildren: () => true,
+                getGuiChildren: () => [active],
+            });
+            provider.setRoots([enabled, disabled]);
 
-            provider.setFilter('ext int');
-            expect(provider.getChildren()).toEqual([root1]);
+            provider.setFilter(query);
+            expect(provider.getChildren()).toEqual([enabled]);
         });
 
-        it('matches tokens across name and value', () => {
-            const root = makeGui({ getGuiName: () => 'Counter', getGuiValue: () => '42 active', getGuiId: () => 'r1' });
-            const other = makeGui({ getGuiName: () => 'Counter', getGuiValue: () => '0 idle', getGuiId: () => 'r2' });
-            provider.setRoots([root, other]);
-
-            provider.setFilter('counter active');
-            expect(provider.getChildren()).toEqual([root]);
-        });
-
-        it('ignores extra whitespace in filter pattern', () => {
+        it('treats spaces as literal characters in a name substring', () => {
             const root = makeGui({ getGuiName: () => 'External Interrupt', getGuiId: () => 'r1' });
             provider.setRoots([root]);
 
-            provider.setFilter('  ext   int  ');
+            provider.setFilter('nal int');
             expect(provider.getChildren()).toEqual([root]);
+            provider.setFilter('nal  int');
+            expect(provider.getChildren()).toEqual([]);
+            provider.setFilter('ext int');
+            expect(provider.getChildren()).toEqual([]);
+        });
+
+        it('matches enabled: yes literally on SCVD rows that display it', () => {
+            const enabled = makeGui({ getGuiValue: () => 'enabled: yes, pending: no' });
+            const pending = makeGui({ getGuiValue: () => 'enabled: no, pending: yes' });
+            provider.setRoots([enabled, pending]);
+
+            provider.setFilter('enabled: yes');
+            expect(provider.getChildren()).toEqual([enabled]);
         });
 
         it('shows parent if a child matches', () => {

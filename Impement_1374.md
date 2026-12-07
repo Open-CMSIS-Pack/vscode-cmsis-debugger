@@ -31,11 +31,10 @@ The NVIC description reads the enable, pending and active bits and populates a p
 
 ### 2. Make the enabled filter select the correct IRQs
 
-The shared tree filter splits input on whitespace. Each token may match anywhere in the combined row name and value. With the labels used when the issue was reported, `enabled: no, pending: yes` therefore matches both tokens in `enabled: yes`. PR #1358 changed the labels afterward. The counterexample follows from the matcher and the old labels. [Tree filter](src/views/component-viewer/component-viewer-tree-view.ts) · [Existing filter tests](src/views/component-viewer/test/unit/component-viewer-tree-view.test.ts)
+Component Viewer and Core Peripherals now search for the full input as a case-insensitive substring in each name or value cell. Spaces and punctuation are literal. A matching descendant keeps its ancestor path visible. [Tree filter](src/views/component-viewer/component-viewer-tree-view.ts) · [Filter tests](src/views/component-viewer/test/unit/component-viewer-tree-view.test.ts)
 
-- Cover the exact reported query, `enabled: yes`, against one enabled IRQ and one disabled, pending IRQ. Only the enabled IRQ and its ancestor path should be returned on initial filtering.
-- Match an NVIC status query against the corresponding status field independently of the visible labels. Preserve the shared component viewer's case-insensitive, multi-token free-text search and its existing expansion behavior.
-- Verify that both `E 1` and the reported query `enabled: yes` select the enabled IRQ when a disabled IRQ displays `E 0, P 1, A 0`.
+- Type `E 1` directly to find that text in an IRQ summary. A disabled IRQ with `P 1` or a child named `Active` with value `1` is excluded unless one of its cells contains the full query.
+- The same rule applies to other SCVDs. For example, `enabled: yes` matches a cell containing that phrase in the older display format.
 
 ### 3. Show the active filter on hover
 
@@ -54,6 +53,6 @@ The first implementation applies to all rows in Component Viewer and Core Periph
 ## Validation
 
 1. Assert that disabled/pending and enabled/active fixtures show `E 0, P 1, A 0` and `E 1, P 0, A 1` respectively, alongside priority. Cover a programmable system exception and a fixed-priority exception. Include external IRQs 31 and 32 to exercise the register-word boundary in the hover output.
-2. Extend the shared filter tests with the original query and mixed IRQ states. Exercise ordinary multi-word search and ancestor visibility in the existing suite.
+2. Verify contiguous matches in a single cell, literal spaces, the original query on older labels, mixed IRQ states and ancestor visibility.
 3. Check the hover on collapsed rows, leaves and filtered trees. Verify child order, a value containing a comma, and exclusion of grandchildren. For the separate filter-control request, exercise edit, cancel, clear and restore.
-4. Run the focused Jest suites, then `npm run build` and `npm test`. In a debugger session, compare a known configured IRQ priority and raw register values with the collapsed row and hover. Apply `enabled: yes` with a disabled, pending IRQ present.
+4. Run the focused Jest suites, then `npm run build` and `npm test`. In a debugger session, compare a known configured IRQ priority and raw register values with the collapsed row and hover. Apply `E 1` with a disabled, pending IRQ present.
