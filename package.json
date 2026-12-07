@@ -433,7 +433,7 @@
         },
         {
           "command": "vscode-cmsis-debugger.traceConfiguration.addFromEditor",
-          "when": "editorTextFocus && (editorLangId == c || editorLangId == cpp)",
+          "when": "editorTextFocus && (editorLangId == c || editorLangId == cpp) && vscode-cmsis-debugger.traceConfiguration.canAddDataTraceExpression",
           "group": "z_commands"
         }
       ],
@@ -464,7 +464,7 @@
         },
         {
           "command": "vscode-cmsis-debugger.traceConfiguration.addFromDebugView",
-          "when": "inDebugMode && (debugType == gdb || debugType == gdbtarget)",
+          "when": "inDebugMode && (debugType == gdb || debugType == gdbtarget) && vscode-cmsis-debugger.traceConfiguration.canAddDataTraceExpression",
           "group": "z_commands"
         }
       ],
@@ -862,7 +862,7 @@
         },
         {
           "command": "vscode-cmsis-debugger.traceConfiguration.addFromLiveWatch",
-          "when": "view == cmsis-debugger.liveWatch",
+          "when": "view == cmsis-debugger.liveWatch && vscode-cmsis-debugger.traceConfiguration.canAddDataTraceExpression",
           "group": "contextMenuG3@1"
         },
         {
