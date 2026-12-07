@@ -2,17 +2,37 @@
 
 ## 1.11.0
 
-- Pre-release with improvements to trace generation and trace data inspection.
+- Pre-release with improvements to [trace generation](https://github.com/Open-CMSIS-Pack/vscode-cmsis-debugger?tab=readme-ov-file#using-trace) and [trace data inspection](https://github.com/Open-CMSIS-Pack/vscode-cmsis-debugger?tab=readme-ov-file#using-trace).
     - Adds Ctrl+F/Cmd+F text search to the Trace Data table, with match highlighting and next/previous navigation across offscreen records.
     - Adds single-cell selection, keyboard navigation, and copy actions for individual values and rows in the Trace Data table.
-    - Adds data trace entries from symbols or expressions in the source editor, Watch, and Live Watch views' context menus.
-    - Refreshes trace configuration when project images change.
+    - Adds data trace entries from symbols or expressions in the source editor, Watch, and Live Watch context menus.
     - Improves trace validation errors when symbol resolution is unavailable because an ELF file is missing.
-- Adds Cortex-M42 core peripheral and trace capability mappings.
+- Adds support for Arm Cortex-M42.
 - Fixes duplicate command registration with the CDT GDB Adapter extension.
-- Includes pyOCD nightly development build of the upcoming v0.47.0 distribution.
-    - ToDo: details to be added.
-- Includes arm-none-eabi-gdb distribution ([arm-none-eabi-gdb v15.3.1](https://artifacts.tools.arm.com/arm-none-eabi-gdb/15.3.1/)). See the [release notes](https://gitlab.arm.com/tooling/gnu-toolchains-for-arm/-/blob/releases/15.3.rel1/release_notes.md).
+- Includes updated [pyTS v1.1.0](https://github.com/Open-CMSIS-Pack/pyTS/releases/tag/v1.1.0):
+    - Gracefully report missing elf files for symbol resolution.
+    - Mark generated `*.ctrace-run.yml` files as do not edit.
+- Includes [pyOCD](https://github.com/pyocd/pyOCD) nightly development build of the upcoming v0.47.0 distribution.
+    - Adds support for CMSIS-Pack management using [`cpackget`](https://open-cmsis-pack.github.io/cmsis-toolbox/build-tools/#cpackget-invocation), enabling target support based on the [installed target index](https://open-cmsis-pack.github.io/cmsis-toolbox/build-tools/#installed-target-index).
+    - Adds support for Arm Cortex-M42.
+    - Shows debug probe information with `info` subcommand even if target is not connected.
+    - Unifies log messages across `gdbserver` and `run` subcommands. Use prefixes to identify messages from core, GDB client, and RTT channel.
+    - Automatically reduces logging verbosity during target discovery for `cbuild-run` targets. User configurations can override this behavior.
+    - Adds automatic logging verbosity configuration for `cbuild-run` targets.
+    - Improves GDB Server support:
+        - Fixes spurious socket errors on client disconnect.
+        - Shuts down the affected GDB server when background target monitoring encounters an unexpected error.
+    - Improves RTT support:
+        - Resolves relative RTT and SystemView recording file paths against the `*.cbuild-run.yml` file location.
+        - Honors the `file-in` and `file-out` settings in `*.cbuild-run.yml`.
+        - Keeps other RTT channels working when SystemView configuration is unavailable.
+        - Reduces repeated warnings on failures in `gdbserver` and `run` subcommands.
+    - Improves Debug Sequence support:
+        - Reliability of Python interpreter selection for `RunPythonScript` debug access function.
+        - Performance of `BufferRead` and `BufferWrite` debug access functions.
+    - Fixes debug probe lock not being released when exceptions occur during DAP access.
+- Includes [ctrace v1.0.1](https://github.com/Open-CMSIS-Pack/devtools/releases/tag/tools%2Fctrace%2F1.0.1).
+- Includes [arm-none-eabi-gdb v15.3.1](https://artifacts.tools.arm.com/arm-none-eabi-gdb/15.3.1/). See the [release notes](https://gitlab.arm.com/tooling/gnu-toolchains-for-arm/-/blob/releases/15.3.rel1/release_notes.md).
 - Minimum extension versions required for CMSIS Debugger v1.11.0 pre-release:
     - [Arm CMSIS Solution extension v1.74.0](https://marketplace.visualstudio.com/items?itemName=Arm.cmsis-csolution)
     - [CDT GDB Adapter extension v3.0.0](https://marketplace.visualstudio.com/items?itemName=eclipse-cdt.cdt-gdb-vscode)
