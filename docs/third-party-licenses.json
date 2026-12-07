@@ -57,10 +57,10 @@
     },
     {
         "name": "pyTS",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "spdx": "Apache-2.0",
         "url": "https://github.com/Open-CMSIS-Pack/pyTS/releases",
-        "license": "https://github.com/Open-CMSIS-Pack/pyTS/blob/v1.0.0/LICENSE"
+        "license": "https://github.com/Open-CMSIS-Pack/pyTS/blob/v1.1.0/LICENSE"
     },
     {
         "name": "react",
