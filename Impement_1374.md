@@ -9,10 +9,10 @@ The original estimate was M (2–5 person-days including validation). The issue 
 | Keep E/P/A in the IRQ row | All three bits appear in a fixed order, including zeroes. This makes rows such as `E 1, P 0, A 0` easy to compare vertically. |
 | Show one level of detail on hover | In Component Viewer and Core Peripherals, each direct child contributes its formatted name and value, in model order, even when collapsed or filtered. This exposes the existing IRQ priority without expanding the row or reading the target again. Leaves use their existing tooltip. [Webview provider](src/views/component-viewer/component-viewer-webview-provider.ts) |
 | Search for the text as entered | Both views match a case-insensitive, contiguous substring in each name or value cell. Spaces and punctuation count. Typing `E 1` therefore excludes `E 0, P 1, A 0`. Checking each cell separately also prevents a child named `Active` with value `1` from matching across the column boundary. The same rule works for other SCVDs without interpreting words such as `enabled`. [Tree filter](src/views/component-viewer/component-viewer-tree-view.ts) |
+| Defer the active-filter tooltip | Keep the funnel in the native view header. VS Code uses the static command title for its tooltip. A dynamic tooltip on the button would require moving it into the webview below the header. [Decision on #1374](https://github.com/Open-CMSIS-Pack/vscode-cmsis-debugger/issues/1374#issuecomment-7482371956) |
 
 ## Remaining work
 
-- **Active filter text.** The native view-title button has a static command title. The displayed filter text needs to follow edits, cancellation, clearing and restoration from the debug configuration. [Filter input and persistence](src/views/component-viewer/component-viewer-base.ts)
 - **Raw hexadecimal registers.** The IRQ tooltip shows the values already exposed as children. A separate change would need to associate each IRQ with its sampled ISER, ISPR and IABR words and its IPR byte. System exceptions use other registers. [NVIC description](configs/core-peripherals/Nested_Vectored_Interrupt_Controller.scvd)
 
 ## Verification
