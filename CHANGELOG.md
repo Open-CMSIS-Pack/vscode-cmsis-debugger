@@ -2,7 +2,7 @@
 
 ## 1.12.0
 
-- Pre-release with improvements to [trace generation](https://github.com/Open-CMSIS-Pack/vscode-cmsis-debugger?tab=readme-ov-file#using-trace) and [trace data inspection](https://github.com/Open-CMSIS-Pack/vscode-cmsis-debugger?tab=readme-ov-file#using-trace).
+- Contains improvements to [trace generation](https://github.com/Open-CMSIS-Pack/vscode-cmsis-debugger?tab=readme-ov-file#using-trace) and [trace data inspection](https://github.com/Open-CMSIS-Pack/vscode-cmsis-debugger?tab=readme-ov-file#using-trace).
     - Adds Ctrl+F/Cmd+F text search to the Trace Data table, with match highlighting and next/previous navigation across offscreen records.
     - Adds single-cell selection, keyboard navigation, and copy actions for individual values and rows in the Trace Data table.
     - Adds data trace entries from symbols or expressions in the source editor, Watch, and Live Watch context menus.
