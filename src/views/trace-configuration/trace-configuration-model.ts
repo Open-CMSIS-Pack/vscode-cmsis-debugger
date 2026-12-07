@@ -67,6 +67,9 @@ import { WorkspaceTextFileAdapter } from './workspace-text-file-adapter';
 const IMAGE_VALIDATION_DEBOUNCE_MS = 500;
 
 const BUILD_REQUIRED_MESSAGE = 'Build/Rebuild csolution project to enable trace configuration';
+/** Controls the three Add to Data Trace commands contributed in package.json. */
+const CAN_ADD_DATA_TRACE_EXPRESSION_CONTEXT = 'vscode-cmsis-debugger.traceConfiguration.canAddDataTraceExpression';
+
 const TRACE_CONFIGURATION_IS_MODIFIED_CONTEXT = 'vscode-cmsis-debugger.traceConfiguration.isModified';
 const TRACE_CONFIGURATION_IS_VALIDATING_CONTEXT = 'vscode-cmsis-debugger.traceConfiguration.isValidating';
 const TRACE_CONFIGURATION_VALIDATION_SUCCEEDED_CONTEXT = 'vscode-cmsis-debugger.traceConfiguration.validationSucceeded';
@@ -100,6 +103,7 @@ export class TraceConfigurationModel {
     private readonly generatedCTraceFileManager: TraceConfigurationGeneratedCTraceFileManager;
     public readonly onDidChangeGeneratedCBuildRunFile: vscode.Event<GeneratedCBuildRunFileChangeEvent>;
     private loading = false;
+    private traceEnabled = false;
     private _dirty = false;
     private errorMessage: string | undefined;
     private emptyMessage: string | undefined;
@@ -248,7 +252,11 @@ export class TraceConfigurationModel {
                     this.notifyStateChanged();
                 },
                 onImageFilesChanged: uri => this.handleImageFilesChanged(uri),
-                onBuildContextChanged: () => this.cancelImageValidation()
+                onBuildContextChanged: () => {
+                    this.traceEnabled = false;
+                    this.cancelImageValidation();
+                    this.notifyStateChanged();
+                }
             },
             cbuildRunFileLocator,
             fileWatchManager,
@@ -306,6 +314,7 @@ export class TraceConfigurationModel {
      */
     private async refreshProcessorCapabilitiesFromGeneratedCBuildRunFile(event: GeneratedCBuildRunFileChangeEvent): Promise<void> {
         if (event.type === 'deleted') {
+            this.traceEnabled = false;
             this.cancelImageValidation();
             this.notifyStateChanged();
             return;
@@ -350,6 +359,7 @@ export class TraceConfigurationModel {
                                 this.handleImageFilesChanged(event.uri);
                             }
                         }
+                        this.traceEnabled = true;
                         break;
                     case 'trace-off':
                         await this.backup.cancelValidationAndFlush();
@@ -464,6 +474,7 @@ export class TraceConfigurationModel {
         this.fileWatcher.disposeCurrentFileWatcher();
         this.fileWatcher.disposeCurrentRunFileWatchers();
         this.sourceWatcherPausedFor = undefined;
+        this.traceEnabled = false;
         this.ctraceFile = undefined;
         this.activeSolutionFileName = undefined;
         this.processorCapabilities.clear();
@@ -1045,6 +1056,38 @@ export class TraceConfigurationModel {
         }
         const file = this.requireFile();
         const document = this.requireDocument();
+        const targets = this.getDataTraceTargets();
+
+        if (targets.length === 0) {
+            throw new Error('No processor in the current trace configuration supports Data Trace.');
+        }
+
+        const target = targets.length === 1 ? targets[0] : await vscode.window.showQuickPick(targets, {
+            title: 'Add to Data Trace',
+            placeHolder: 'Select the processor for the new Data Trace entry'
+        });
+        if (!target) {
+            return;
+        }
+        if (this.ctraceFile !== file || file.document !== document) {
+            throw new Error('The trace configuration changed. Add the expression again.');
+        }
+
+        await this.appendItem(target.path, { ...this.createNewItem('data'), location });
+    }
+
+    /** Indicates whether the active build and current document allow adding a Data Trace expression. */
+    public get canAddDataTraceExpression(): boolean {
+        return this.traceEnabled && !this.loading && this.getDataTraceTargets().length > 0;
+    }
+
+    /** Lists destinations that support Data Trace in the current document. */
+    private getDataTraceTargets(): { label: string; path: (string | number)[] }[] {
+        const document = this.ctraceFile?.document;
+        if (!document) {
+            return [];
+        }
+
         const setup = document.yaml.getItem(['ctrace', 'setup']);
         const targets: { label: string; path: (string | number)[] }[] = [];
 
@@ -1069,22 +1112,7 @@ export class TraceConfigurationModel {
             targets.push({ label: 'Data Trace', path: ['ctrace', 'data'] });
         }
 
-        if (targets.length === 0) {
-            throw new Error('No processor in the current trace configuration supports Data Trace.');
-        }
-
-        const target = targets.length === 1 ? targets[0] : await vscode.window.showQuickPick(targets, {
-            title: 'Add to Data Trace',
-            placeHolder: 'Select the processor for the new Data Trace entry'
-        });
-        if (!target) {
-            return;
-        }
-        if (this.ctraceFile !== file || file.document !== document) {
-            throw new Error('The trace configuration changed. Add the expression again.');
-        }
-
-        await this.appendItem(target.path, { ...this.createNewItem('data'), location });
+        return targets;
     }
 
     /** Appends a trace item through the shared freshness, comparator, focus, and validation flow. */
@@ -1501,6 +1529,11 @@ export class TraceConfigurationModel {
      */
     private notifyStateChanged(): void {
         if (!this.disposed) {
+            void vscode.commands.executeCommand(
+                'setContext',
+                CAN_ADD_DATA_TRACE_EXPRESSION_CONTEXT,
+                this.canAddDataTraceExpression
+            );
             this.onDidChange();
         }
     }

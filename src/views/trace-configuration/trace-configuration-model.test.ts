@@ -151,13 +151,22 @@ function fireWatcherHandler(watcher: MockFileSystemWatcher, handlerName: 'create
     }
 }
 
+/** Resolves a generated-file watcher while keeping context commands separate from project discovery. */
 async function resolveGeneratedCBuildRunWatcher(
     model: TraceConfigurationModel,
     cbuildRunFile: vscode.Uri
 ): Promise<MockFileSystemWatcher> {
-    (vscode.commands.executeCommand as jest.Mock)
-        .mockResolvedValueOnce(undefined)
-        .mockResolvedValue(cbuildRunFile.fsPath);
+    let initialLookup = true;
+    jest.mocked(vscode.commands.executeCommand).mockImplementation(async command => {
+        if (command !== 'cmsis-csolution.getCbuildRunFile') {
+            return undefined;
+        }
+        if (initialLookup) {
+            initialLookup = false;
+            return undefined;
+        }
+        return cbuildRunFile.fsPath;
+    });
     await model.loadInitialFile();
 
     const cbuildIndexWatcher = getLastCreatedFileSystemWatcher();
@@ -178,6 +187,14 @@ async function waitForWatcherWork(): Promise<void> {
     for (let index = 0; index < 10; index++) {
         await waitForImmediate();
     }
+}
+
+/** Reads the most recent visibility condition published for the Add to Data Trace commands. */
+function lastDataTraceVisibility(): unknown {
+    const updates = jest.mocked(vscode.commands.executeCommand).mock.calls.filter(
+        ([command, key]) => command === 'setContext' && key === 'vscode-cmsis-debugger.traceConfiguration.canAddDataTraceExpression'
+    );
+    return updates.at(-1)?.[2];
 }
 
 function createProcessor(core: string, pname?: string): ProcessorType {
@@ -372,6 +389,66 @@ describe('TraceConfigurationModel', () => {
             expect(saved.yaml.getItem(['ctrace', 'setup', 0, 'data', 0])).toBeUndefined();
             expect(saved.yaml.getItem(['ctrace', 'setup', 1, 'data', 0, 'location'])?.toObject()).toBe('counter');
             await model.deactivate();
+        });
+
+        it.each([
+            { core: 'Cortex-M33', expected: true },
+            { core: 'Cortex-M0', expected: false }
+        ])('shows Data Trace actions for $core: $expected', async ({ core, expected }) => {
+            const workspaceRoot = await createTemporaryWorkspace();
+            mockGeneratedCBuildRunProcessors([createProcessor(core, 'core0')]);
+            const cbuildRunFile = vscode.Uri.file(path.join(workspaceRoot, 'out', 'demo.cbuild-run.yml'));
+            const model = new TraceConfigurationModel();
+            const watcher = await resolveGeneratedCBuildRunWatcher(model, cbuildRunFile);
+
+            fireWatcherHandler(watcher, 'create', cbuildRunFile);
+            await waitForCondition('trace configuration load', () => !!model.createState().fileName && !model.createState().loading);
+
+            expect(lastDataTraceVisibility()).toBe(expected);
+            await model.deactivate();
+        });
+
+        it('hides Data Trace actions when the active build switches trace off', async () => {
+            const { model, traceWatch, cbuildRunFile } = await createImageWatchModel();
+            await model.loadInitialFile();
+            expect(lastDataTraceVisibility()).toBe(true);
+
+            jest.mocked(CbuildRunReader.prototype.getTraceMode).mockReturnValue('off');
+            await traceWatch.getWatch('trace-configuration.generated-cbuild-run')?.onDidChange?.(vscode.Uri.file(cbuildRunFile));
+
+            expect(lastDataTraceVisibility()).toBe(false);
+            await model.deactivate();
+        });
+
+        it('keeps Data Trace actions hidden for a manually opened file without enabled trace generation', async () => {
+            const { model } = await createModelFromText('ctrace:\n  setup:\n    - core: Cortex-M33\n');
+
+            await model.refreshFile();
+
+            expect(vscode.commands.executeCommand).toHaveBeenLastCalledWith(
+                'setContext', 'vscode-cmsis-debugger.traceConfiguration.canAddDataTraceExpression', false
+            );
+            await model.deactivate();
+        });
+
+        it('hides Data Trace actions for an unbuilt context and restores them after its first build', async () => {
+            const fixture = await createImageWatchModel();
+            await fixture.model.loadInitialFile();
+            expect(lastDataTraceVisibility()).toBe(true);
+            const unbuiltFile = path.join(fixture.workspaceRoot, 'out', 'unbuilt.cbuild-run.yml');
+            jest.mocked(fixture.locator.getCBuildRunFileName).mockResolvedValue(unbuiltFile);
+            fixture.traceWatch.getWatch('trace-configuration.cbuild-index')?.onDidChange?.(
+                vscode.Uri.file(path.join(fixture.workspaceRoot, 'project.cbuild-idx.yml'))
+            );
+            await waitForCondition('unbuilt context selection', () => lastDataTraceVisibility() === false);
+
+            expect(lastDataTraceVisibility()).toBe(false);
+            expect(fixture.model.createState().fileName).toEqualFsPath(fixture.ctraceFile);
+
+            await writeTemporaryTextFile(unbuiltFile, 'cbuild-run:\n');
+            await fixture.traceWatch.getWatch('trace-configuration.generated-cbuild-run')?.onDidCreate?.(vscode.Uri.file(unbuiltFile));
+            expect(lastDataTraceVisibility()).toBe(true);
+            await fixture.model.deactivate();
         });
 
         it('leaves the configuration unchanged when the processor picker is cancelled', async () => {

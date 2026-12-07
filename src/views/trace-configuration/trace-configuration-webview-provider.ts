@@ -155,14 +155,11 @@ export class TraceConfigurationWebviewProvider implements vscode.WebviewViewProv
     /** Reveals Trace Generation and adds an unsaved expression using its current configuration. */
     private async addDataTraceExpression(expression: string): Promise<void> {
         await this.handleCommand(async () => {
+            if (!this.model.canAddDataTraceExpression) {
+                return;
+            }
             await vscode.commands.executeCommand(`${TRACE_CONFIGURATION_VIEW_ID}.focus`);
-            if (!this.model.createState().fileName) {
-                await this.loadInitialFileOnce();
-            }
-            if (!this.model.createState().fileName) {
-                await this.promptAndOpenFile();
-            }
-            if (this.model.createState().fileName) {
+            if (this.model.canAddDataTraceExpression) {
                 await this.model.addDataTraceExpression(expression);
             }
         });
