@@ -51,10 +51,10 @@ To start debugging, the CMSIS Solution offers action buttons and menu commands.
 Many features of the CMSIS Debugger extension are exposed in the **Run and Debug** view of VS Code.
 
 1. **Start debugging** selects a configuration: _launch_ to start download/debug, _attach_ to connect with a running system.
-2. **Debug Toolbar** has buttons for the most common debugging actions that control execution.
-3. The **Trace and Live View** shows the **LIVE WATCH** window.
+2. [**Debug Toolbar**](#debug-toolbar) has buttons for the most common debugging actions that control execution.
+3. The [**Trace and Live View**](#trace-and-live-view) shows the [**LIVE WATCH**](#live-watch) window.
 4. **Debug Statusbar** shows the time spent running the application.
-5. The **Debug Console** can be used to interact with the debugger on the command line.
+5. The [**Debug Console**](#debug-console) can be used to interact with the debugger on the command line.
 
 ![Run and Debug view](https://github.com/Open-CMSIS-Pack/vscode-cmsis-debugger/raw/main/images/RunAndDebugView.png)
 
@@ -624,6 +624,10 @@ Enable **Instrumentation Trace** to capture information generated through ITM st
 accessed through user-code. When unchecked, accessing ports in **User Mode** is not allowed. Ports are always
 accessible when the device is in **Privileged Mode**.
 
+> &#128221; **Note:**
+>
+> You can reset the selection of the **Event Counters** and **Instrumentation Trace** settings using the **X** on the right.
+
 ##### DWT Data Trace
 
 Use **DWT Data Trace** to monitor accesses to a variable or memory location without stopping program execution:
@@ -646,7 +650,8 @@ require additional DWT hardware resources and should therefore only be used when
 
 > &#128221; **Note:**
 >
-> DWT data trace and data access breakpoints use the same underlying hardware resources. Enabling data trace can reduce
+> - You can also add a variable by right-clicking it and selecting **Add to Data Trace**.
+> - DWT data trace and data access breakpoints use the same underlying hardware resources. Enabling data trace can reduce
 > the number of data access breakpoints available to the debugger.
 
 ##### PC Sampling
@@ -725,7 +730,7 @@ trace order.
 
 Use filtering to locate specific records or values within the captured trace.
 
-Press **Ctrl+F** (**Cmd+F** on macOS) and enter text to search the current filtered and sorted table.
+Press **Ctrl/&#8984;+F** and enter text to search the current filtered and sorted table.
 Search is case-insensitive. Visible matches are highlighted, and the current matching cell has a distinct outline.
 With the Find field focused, press **Enter** or **Shift+Enter** to move to the next or previous match.
 You can also use **F3** or **Shift+F3**. Navigation wraps at either end of the table. Press **Escape**
@@ -739,6 +744,13 @@ The meaning of **index** and **value** depends on the trace source that generate
 
 Timestamp information is incorporated into the cycle information rather than being displayed as separate timestamp
 records.
+
+#### Trace data navigation
+
+Select a data cell to work with an individual value clicking twice on it with the mouse. Use the arrow keys to move
+between cells, or press Escape to clear the cell selection. You can still select rows and navigate to traces as before.
+
+Right-click a cell and choose **Copy Value** to copy that cell’s value, or choose **Copy Row** to copy its row.
 
 #### Locate the source of a trace record
 
