@@ -1,6 +1,6 @@
 # TPIP Report for vscode-cmsis-debugger
 
-Generated for release: 1.11.0
+Generated for release: 1.12.0
 
 | *Package* | *Version* | *Repository* | *License* |
 |---|---|---|---|
