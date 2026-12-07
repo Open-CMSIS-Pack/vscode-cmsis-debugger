@@ -15,6 +15,7 @@
  */
 
 export interface ScvdGuiInterface {
+    readonly info?: string;
     getGuiEntry(): { name: string | undefined, value: string | undefined };
     getGuiChildren(): ScvdGuiInterface[];
     getGuiName(): string | undefined ;

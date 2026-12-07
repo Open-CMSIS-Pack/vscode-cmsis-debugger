@@ -79,30 +79,18 @@ jest.mock('../../../../logger', () => ({
 import { ComponentViewerTreeDataProvider } from '../../component-viewer-tree-view';
 import { ComponentViewerWebviewProvider } from '../../component-viewer-webview-provider';
 
-type TestGui = ScvdGuiInterface & {
-    getGuiName: () => string | undefined;
-    getGuiValue: () => string | undefined;
-    getGuiId: () => string | undefined;
-    getGuiLineInfo: () => string | undefined;
-    hasGuiChildren: () => boolean;
-    getGuiChildren: () => ScvdGuiInterface[];
-    getGuiEntry: () => { name: string | undefined; value: string | undefined };
-    getGuiConditionResult: () => boolean;
-    isRootInstance?: boolean;
-    isLocked?: boolean;
-};
-
-const makeGui = (opts: Partial<TestGui> & { getGuiChildren?: () => ScvdGuiInterface[] }): TestGui => ({
-    getGuiName: opts.getGuiName ?? (() => 'Node'),
-    getGuiValue: opts.getGuiValue ?? (() => 'Value'),
-    getGuiId: opts.getGuiId ?? (() => 'id-1'),
-    getGuiLineInfo: opts.getGuiLineInfo ?? (() => undefined),
-    hasGuiChildren: opts.hasGuiChildren ?? (() => false),
-    getGuiChildren: opts.getGuiChildren ?? (() => []),
-    getGuiEntry: opts.getGuiEntry ?? (() => ({ name: 'Node', value: 'Value' })),
-    getGuiConditionResult: opts.getGuiConditionResult ?? (() => true),
-    isRootInstance: opts.isRootInstance ?? false,
-    isLocked: opts.isLocked ?? false,
+const makeGui = (opts: Partial<ScvdGuiInterface>): ScvdGuiInterface => ({
+    getGuiName: () => 'Node',
+    getGuiValue: () => 'Value',
+    getGuiId: () => 'id-1',
+    getGuiLineInfo: () => undefined,
+    hasGuiChildren: () => false,
+    getGuiChildren: () => [],
+    getGuiEntry: () => ({ name: 'Node', value: 'Value' }),
+    getGuiConditionResult: () => true,
+    isRootInstance: false,
+    isLocked: false,
+    ...opts,
 });
 
 /** Create a mock WebviewView with message capture. */
@@ -243,6 +231,8 @@ describe('ComponentViewerWebviewProvider', () => {
         expect(msg?.rows[0].value).toBe('MyVal');
         expect(msg?.rows[0].id).toBe('r1');
         expect(msg?.rows[0]).not.toHaveProperty('tooltipBody');
+        expect(msg?.rows[0]).not.toHaveProperty('tooltipInfo');
+        expect(msg?.rows[0]).not.toHaveProperty('tooltipChildren');
     });
 
     it('includes children of expanded nodes', async () => {
@@ -268,16 +258,19 @@ describe('ComponentViewerWebviewProvider', () => {
         const child = makeGui({
             getGuiName: () => 'Flags',
             getGuiValue: () => 'zero, carry',
+            info: 'Child description',
             hasGuiChildren: () => true,
             getGuiChildren: () => [makeGui({ getGuiName: () => 'Grandchild' })],
         });
         const nameOnly = makeGui({ getGuiName: () => 'Details', getGuiValue: () => undefined });
         const valueOnly = makeGui({ getGuiName: () => undefined, getGuiValue: () => '0' });
+        const blank = makeGui({ getGuiName: () => ' ', getGuiValue: () => '' });
         const parent = makeGui({
             getGuiName: () => 'Parent',
             getGuiId: () => 'p1',
+            info: 'Parent description',
             hasGuiChildren: () => true,
-            getGuiChildren: () => [child, nameOnly, valueOnly],
+            getGuiChildren: () => [child, nameOnly, blank, valueOnly],
         });
         dataProvider.setRoots([parent]);
         // Not expanded
@@ -288,7 +281,8 @@ describe('ComponentViewerWebviewProvider', () => {
         const rows = getLastUpdateMessage()?.rows ?? [];
         expect(rows).toHaveLength(1);
         expect(rows[0]).toMatchObject({
-            name: 'Parent', expanded: false, tooltipBody: ['Flags: zero, carry', 'Details', '0'],
+            name: 'Parent', expanded: false, tooltipInfo: 'Parent description',
+            tooltipChildren: ['Flags: zero, carry', 'Details', '0'],
         });
     });
 
@@ -309,7 +303,7 @@ describe('ComponentViewerWebviewProvider', () => {
         await flush();
         const rows = getLastUpdateMessage()?.rows ?? [];
         expect(rows.map(row => row.name)).toEqual(['Parent', 'MatchChild']);
-        expect(rows[0]).toMatchObject({ expanded: true, tooltipBody: ['MatchChild: Value', 'Priority: 128'] });
+        expect(rows[0]).toMatchObject({ expanded: true, tooltipChildren: ['MatchChild: Value', 'Priority: 128'] });
     });
 
     it('sends a new update message when refresh() is called', async () => {

@@ -18,6 +18,7 @@ import { ScvdGuiInterface } from './model/scvd-gui-interface';
 import { perf } from './stats-config';
 
 export class ScvdGuiTree implements ScvdGuiInterface {
+    public info?: string;
     private _parent: ScvdGuiTree | undefined;
     private _id: string | undefined;
     private _name: string | undefined;

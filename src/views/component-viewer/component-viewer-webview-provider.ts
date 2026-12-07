@@ -217,13 +217,16 @@ export class ComponentViewerWebviewProvider implements vscode.WebviewViewProvide
                 lockEnabled: node.isRootInstance ?? false,
                 locked: node.isLocked ?? false,
             };
+            if (node.info) {
+                row.tooltipInfo = node.info;
+            }
             if (hasChildren) {
                 // Use the model so collapsed and filtered children appear in the hover.
                 const lines = children.map(child =>
-                    [child.getGuiName(), child.getGuiValue()].filter(Boolean).join(': ')
+                    [child.getGuiName(), child.getGuiValue()].filter(text => text?.trim()).join(': ')
                 ).filter(Boolean);
                 if (lines.length > 0) {
-                    row.tooltipBody = lines;
+                    row.tooltipChildren = lines;
                 }
             }
             result.push(row);

@@ -47,8 +47,12 @@ export interface FlatRow {
     value: string;
     /** Bold heading for the tooltip. Falls back to `name` when omitted. */
     tooltipHead?: string;
-    /** Body text or preformatted lines. Falls back to `value` when omitted. */
+    /** Value text or preformatted lines. Falls back to the value cell for rows without tooltip children. */
     tooltipBody?: string | string[];
+    /** Plain-text description of the current row. */
+    tooltipInfo?: string;
+    /** Preformatted name/value lines for the immediate children. */
+    tooltipChildren?: string[];
     /**
      * When `true` the row shows a lock/unlock button (opt-in per row).
      * Only evaluated when the table-level `features.lockable` flag is set.

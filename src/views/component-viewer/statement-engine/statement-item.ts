@@ -88,6 +88,10 @@ export class StatementItem extends StatementBase {
         perf?.recordGuiItemNode();
         childGuiTree.setGuiName(guiName);
         childGuiTree.setGuiValue(guiValue);
+        const info = this.scvdItem.info?.trim();
+        if (info) {
+            childGuiTree.info = info;
+        }
 
         // Execute non-print children
         for (const child of this.children) {
