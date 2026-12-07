@@ -66,20 +66,32 @@ function prNumber(tool: GitHubTool): number | undefined {
     return Number(value);
 }
 
-/** Selects the pinned release or a workflow artifact, with release fallback for missing nightly artifacts. */
+/** Resolves the release asset for a numeric tool pin. */
+function releaseAsset(tool: GitHubTool, owner: string, repo: string, version: string, releaseName: string): GitHubReleaseAsset {
+    const tag = tool === 'ctrace' ? `tools/ctrace/${version}` : `v${version}`;
+    return new GitHubReleaseAsset(owner, repo, new RegExp(`^(${tag.replaceAll('.', '\\.')})$`),
+        releaseName.replace('{version}', version), process.env.GITHUB_TOKEN ? { token: process.env.GITHUB_TOKEN } : {});
+}
+
+/** Resolves a manifest pin and applies any workflow channel or dependency PR override. */
 async function source(tool: GitHubTool, releaseName: string, developmentName: string | RegExp): Promise<Asset> {
     const json = await downloader.getPackageJson<CmsisPackageJson>();
-    const match = /^([^/]+)\/([^@]+)@(\d+\.\d+\.\d+)$/.exec(json?.cmsis[tool] ?? '');
-    if (!match) throw new Error(`Expected a fixed release pin for ${tool}`);
+    const pin = json?.cmsis?.[tool];
+    const match = typeof pin === 'string' ? /^([^/]+)\/([^@]+)@(\d+\.\d+\.\d+|nightly)$/.exec(pin) : null;
+    if (!match) {
+        throw new Error(`Expected cmsis.${tool} in package.json to use owner/repo@X.Y.Z or owner/repo@nightly`);
+    }
+
     const [, owner, repo, version] = match;
-    const tag = tool === 'ctrace' ? `tools/ctrace/${version}` : `v${version}`;
-    const release = new GitHubReleaseAsset(owner, repo, new RegExp(`^(${tag.replaceAll('.', '\\.')})$`),
-        releaseName.replace('{version}', version), process.env.GITHUB_TOKEN ? { token: process.env.GITHUB_TOKEN } : {});
-    if (values.channel === 'release') return release;
+    const release = version === 'nightly' ? undefined : releaseAsset(tool, owner, repo, version, releaseName);
+    if (values.channel === 'release' && release) {
+        return release;
+    }
+
     const pr = prNumber(tool);
     const workflow = WORKFLOWS[tool][pr === undefined ? 'nightly' : 'pr'];
     const development = new WorkflowArchiveAsset(owner, repo, workflow, developmentName, pr);
-    return chooseAsset(release, development, pr !== undefined);
+    return release ? chooseAsset(release, development, pr !== undefined) : development;
 }
 
 /** Resolves the platform-specific pyOCD archive and prepares its executable. */
@@ -130,6 +142,7 @@ function platform(target: string) {
 async function main(): Promise<void> {
     if (values.help) {
         console.log('download-tools [pyocd gdb pyts ctrace] [--channel release|nightly|pr] [--target <target>] [--<tool>-pr <number>] [--dest <dir>] [--force] [--cache <dir> | --no-cache]');
+        console.log('GitHub tool pins in package.json accept owner/repo@X.Y.Z or owner/repo@nightly. The default channel follows these pins.');
         return;
     }
     if (!['release', 'nightly', 'pr'].includes(values.channel)) throw new Error('--channel must be release, nightly or pr');

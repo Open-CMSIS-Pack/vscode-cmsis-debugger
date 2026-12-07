@@ -8,7 +8,7 @@
     },
     {
         "name": "@tanstack/react-virtual",
-        "version": "3.14.24",
+        "version": "3.14.28",
         "spdx": "MIT",
         "url": "https://github.com/tanstack/react-virtual",
         "license": "https://github.com/tanstack/react-virtual/blob/main/LICENSE"
@@ -57,10 +57,10 @@
     },
     {
         "name": "pyTS",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "spdx": "Apache-2.0",
         "url": "https://github.com/Open-CMSIS-Pack/pyTS/releases",
-        "license": "https://github.com/Open-CMSIS-Pack/pyTS/blob/v1.0.0/LICENSE"
+        "license": "https://github.com/Open-CMSIS-Pack/pyTS/blob/v1.1.0/LICENSE"
     },
     {
         "name": "react",
@@ -103,5 +103,12 @@
         "spdx": "ISC",
         "url": "https://github.com/eemeli/yaml",
         "license": "https://github.com/eemeli/yaml/blob/main/LICENSE"
+    },
+    {
+        "name": "yauzl",
+        "version": "3.4.0",
+        "spdx": "MIT",
+        "url": "https://github.com/thejoshwolfe/yauzl",
+        "license": "https://github.com/thejoshwolfe/yauzl/blob/master/LICENSE"
     }
 ]
