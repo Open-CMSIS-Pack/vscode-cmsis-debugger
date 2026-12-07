@@ -18,7 +18,6 @@
     - Shows debug probe information with `info` subcommand even if target is not connected.
     - Unifies log messages across `gdbserver` and `run` subcommands. Use prefixes to identify messages from core, GDB client, and RTT channel.
     - Automatically reduces logging verbosity during target discovery for `cbuild-run` targets. User configurations can override this behavior.
-    - Adds automatic logging verbosity configuration for `cbuild-run` targets.
     - Improves GDB Server support:
         - Fixes spurious socket errors on client disconnect.
         - Shuts down the affected GDB server when background target monitoring encounters an unexpected error.
