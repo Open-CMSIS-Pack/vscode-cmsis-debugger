@@ -10,7 +10,7 @@
     - Improves trace validation errors when symbol resolution is unavailable because an ELF file is missing.
 - Adds Cortex-M42 core peripheral and trace capability mappings.
 - Fixes duplicate command registration with the CDT GDB Adapter extension.
-- Includes pyOCD nightly development build of the upcoming v0.47.0 distribution. 
+- Includes pyOCD nightly development build of the upcoming v0.47.0 distribution.
     - ToDo: details to be added.
 - Includes arm-none-eabi-gdb distribution ([arm-none-eabi-gdb v15.3.1](https://artifacts.tools.arm.com/arm-none-eabi-gdb/15.3.1/)). See the [release notes](https://gitlab.arm.com/tooling/gnu-toolchains-for-arm/-/blob/releases/15.3.rel1/release_notes.md).
 - Minimum extension versions required for CMSIS Debugger v1.11.0 pre-release:
