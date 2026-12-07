@@ -313,8 +313,8 @@ export class TraceConfigurationModel {
      * trace files and replaces file-backed state with guidance when tracing is off.
      */
     private async refreshProcessorCapabilitiesFromGeneratedCBuildRunFile(event: GeneratedCBuildRunFileChangeEvent): Promise<void> {
-        this.traceEnabled = false;
         if (event.type === 'deleted') {
+            this.traceEnabled = false;
             this.cancelImageValidation();
             this.notifyStateChanged();
             return;
