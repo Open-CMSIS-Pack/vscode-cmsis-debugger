@@ -222,9 +222,12 @@ export class ComponentViewerWebviewProvider implements vscode.WebviewViewProvide
             }
             if (hasChildren) {
                 // Use the model so collapsed and filtered children appear in the hover.
-                const lines = children.map(child =>
-                    [child.getGuiName(), child.getGuiValue()].filter(text => text?.trim()).join(': ')
-                ).filter(Boolean);
+                const entries = children.map(child => ({ child, value: child.getGuiValue() }));
+                const hasValues = entries.some(({ value }) => value?.trim());
+                const lines = entries
+                    .filter(({ child, value }) => !hasValues || !child.hasGuiChildren() || value?.trim())
+                    .map(({ child, value }) => [child.getGuiName(), value].filter(text => text?.trim()).join(': '))
+                    .filter(Boolean);
                 if (lines.length > 0) {
                     row.tooltipChildren = lines;
                 }

@@ -286,6 +286,61 @@ describe('ComponentViewerWebviewProvider', () => {
         });
     });
 
+    it('omits groups without values from a mixed preview and keeps their own details available', async () => {
+        const counter = makeGui({ getGuiName: () => 'Thread objects', getGuiValue: () => 'Alloc: 0' });
+        const counters = makeGui({
+            getGuiId: () => 'counters',
+            getGuiName: () => 'Object Memory usage counters',
+            getGuiValue: () => '',
+            hasGuiChildren: () => true,
+            getGuiChildren: () => [counter],
+        });
+        const tickCount = makeGui({ getGuiName: () => 'Kernel Tick Count', getGuiValue: () => '0' });
+        const system = makeGui({
+            getGuiId: () => 'system',
+            getGuiName: () => 'System',
+            hasGuiChildren: () => true,
+            getGuiChildren: () => [counters, tickCount],
+        });
+        dataProvider.setRoots([system]);
+        dataProvider.setElementExpanded(system, true);
+
+        const { view, getLastUpdateMessage } = makeMockWebviewView();
+        webviewProvider.resolveWebviewView(view, {} as never, {} as never);
+        await flush();
+        const rows = getLastUpdateMessage()?.rows ?? [];
+        expect(rows[0]?.tooltipChildren).toEqual(['Kernel Tick Count: 0']);
+        expect(rows.find(row => row.id === 'counters')?.tooltipChildren).toEqual(['Thread objects: Alloc: 0']);
+    });
+
+    it('keeps group names in a preview when all immediate children lack values', async () => {
+        const child = makeGui({});
+        const system = makeGui({
+            getGuiName: () => 'System',
+            getGuiValue: () => undefined,
+            hasGuiChildren: () => true,
+            getGuiChildren: () => [child],
+        });
+        const threads = makeGui({
+            getGuiName: () => 'Threads',
+            getGuiValue: () => '  ',
+            hasGuiChildren: () => true,
+            getGuiChildren: () => [child],
+        });
+        const rtx = makeGui({
+            getGuiId: () => 'rtx',
+            getGuiName: () => 'RTX RTOS',
+            hasGuiChildren: () => true,
+            getGuiChildren: () => [system, threads],
+        });
+        dataProvider.setRoots([rtx]);
+
+        const { view, getLastUpdateMessage } = makeMockWebviewView();
+        webviewProvider.resolveWebviewView(view, {} as never, {} as never);
+        await flush();
+        expect(getLastUpdateMessage()?.rows[0]?.tooltipChildren).toEqual(['System', 'Threads']);
+    });
+
     it('auto-expands filtered terms in serialized rows', async () => {
         const child = makeGui({ getGuiName: () => 'MatchChild', getGuiId: () => 'c1' });
         const hidden = makeGui({ getGuiName: () => 'Priority', getGuiValue: () => '128', getGuiId: () => 'c2' });
