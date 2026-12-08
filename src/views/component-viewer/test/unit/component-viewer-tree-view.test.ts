@@ -708,11 +708,11 @@ describe('ComponentViewerTreeDataProvider', () => {
         });
 
         it.each(['EN 1', 'pend 0', 'ACT 0', 'prio 240'])('matches the contiguous status text %s within one cell', query => {
-            const enabled = makeGui({ getGuiId: () => 'irq1', getGuiValue: () => 'en 1, pend 0, act 0, prio 240' });
+            const enabled = makeGui({ getGuiId: () => 'irq1', getGuiValue: () => 'En 1, Pend 0, Act 0, Prio 240' });
             const active = makeGui({ getGuiName: () => 'Active', getGuiValue: () => '1' });
             const disabled = makeGui({
                 getGuiId: () => 'irq2',
-                getGuiValue: () => 'en 0, pend 1, act 1, prio 0',
+                getGuiValue: () => 'En 0, Pend 1, Act 1, Prio 0',
                 hasGuiChildren: () => true,
                 getGuiChildren: () => [active],
             });

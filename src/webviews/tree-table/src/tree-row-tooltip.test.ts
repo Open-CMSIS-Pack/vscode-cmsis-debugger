@@ -29,7 +29,7 @@ describe('buildRowTooltip', () => {
     });
 
     it('separates children from the heading when value and info are absent', () => {
-        expect(buildRowTooltip({ ...row, value: 'en 0, pend 0, act 0, prio 0', tooltipChildren: children }))
+        expect(buildRowTooltip({ ...row, value: 'En 0, Pend 0, Act 0, Prio 0', tooltipChildren: children }))
             .toEqual({ head: 'IRQ', bodyLines: ['', ...children] });
     });
 

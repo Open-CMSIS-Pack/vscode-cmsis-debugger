@@ -42,16 +42,16 @@
     </typedef>
     <typedef name="Vector_t">
       <var name="Enable" type="uint8_t" size="512">
-        <enum name="en 0" value="0"/>
-        <enum name="en 1" value="1"/>
+        <enum name="En 0" value="0"/>
+        <enum name="En 1" value="1"/>
       </var>
       <var name="Pending" type="uint8_t" size="512">
-        <enum name="pend 0" value="0"/>
-        <enum name="pend 1" value="1"/>
+        <enum name="Pend 0" value="0"/>
+        <enum name="Pend 1" value="1"/>
       </var>
       <var name="Active" type="uint8_t" size="512">
-        <enum name="act 0" value="0"/>
-        <enum name="act 1" value="1"/>
+        <enum name="Act 0" value="0"/>
+        <enum name="Act 1" value="1"/>
       </var>
       <var name="Priority" type="int16_t" size="512"/>
       <var name="Displayed" type="uint8_t"  size="512"/>
@@ -220,8 +220,8 @@
             </calc>
 
             <item cond="irqPresent" value="">
-              <print property="%E[Vectors.Index[Count]]" cond="irqCore" value="%E[Vectors.Enable[Count]], %E[Vectors.Pending[Count]], %E[Vectors.Active[Count]], prio %d[Vectors.Priority[Count]]"/>
-              <print property="%Q[Count-16]" cond="irqExt" value="%E[Vectors.Enable[Count]], %E[Vectors.Pending[Count]], %E[Vectors.Active[Count]], prio %d[Vectors.Priority[Count]]"/>
+              <print property="%E[Vectors.Index[Count]]" cond="irqCore" value="%E[Vectors.Enable[Count]], %E[Vectors.Pending[Count]], %E[Vectors.Active[Count]], Prio %d[Vectors.Priority[Count]]"/>
+              <print property="%Q[Count-16]" cond="irqExt" value="%E[Vectors.Enable[Count]], %E[Vectors.Pending[Count]], %E[Vectors.Active[Count]], Prio %d[Vectors.Priority[Count]]"/>
               <item property="Index" value="%d[Vectors.Index[Count]]"/>
               <item property="Enable" value="%d[Vectors.Enable[Count]]"/>
               <item property="Pending" value="%d[Vectors.Pending[Count]]"/>
