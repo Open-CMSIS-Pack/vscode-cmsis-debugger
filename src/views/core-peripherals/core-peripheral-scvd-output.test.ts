@@ -23,8 +23,23 @@ import { gdbTargetConfiguration } from '../../debug-configuration/debug-configur
 import { GDBTargetDebugSession, GDBTargetDebugTracker } from '../../debug-session';
 import { ComponentViewerInstance } from '../component-viewer/component-viewer-instance';
 
-const FAULT_REPORTS = URI.file(path.resolve(__dirname, '../../../configs/core-peripherals/Fault_Reports.scvd'));
-const SCB_BASE = 0xE000ED00;
+async function renderPeripheral(fileName: string, registerBase: number, registers: Buffer) {
+    const adapter = debugSessionFactory(gdbTargetConfiguration());
+    adapter.customRequest.mockImplementation(async (command, args: DebugProtocol.ReadMemoryArguments) => {
+        if (command !== 'readMemory') {
+            throw new Error(`Unexpected debug request: ${command}`);
+        }
+        const offset = Number(args.memoryReference) - registerBase + (args.offset ?? 0);
+        return { data: registers.subarray(offset, offset + args.count).toString('base64') };
+    });
+    const session = new GDBTargetDebugSession(adapter);
+    session.targetState = 'stopped';
+    const viewer = new ComponentViewerInstance();
+    const scvd = URI.file(path.resolve(__dirname, '../../../configs/core-peripherals', fileName));
+    await viewer.readModel(scvd, session, new GDBTargetDebugTracker());
+    await viewer.update();
+    return viewer.getGuiTree();
+}
 
 async function renderFaultReports(bfsr: number, sfsr: number, afsr: number) {
     const registers = Buffer.alloc(0x100);
@@ -33,20 +48,8 @@ async function renderFaultReports(bfsr: number, sfsr: number, afsr: number) {
     registers.writeUInt32LE(0x10, 0x44); // ID_PFR1 indicates the Security Extension.
     registers.writeUInt32LE(sfsr, 0xE4);
 
-    const adapter = debugSessionFactory(gdbTargetConfiguration());
-    adapter.customRequest.mockImplementation(async (command, args: DebugProtocol.ReadMemoryArguments) => {
-        if (command !== 'readMemory') {
-            throw new Error(`Unexpected debug request: ${command}`);
-        }
-        const offset = Number(args.memoryReference) - SCB_BASE + (args.offset ?? 0);
-        return { data: registers.subarray(offset, offset + args.count).toString('base64') };
-    });
-    const session = new GDBTargetDebugSession(adapter);
-    session.targetState = 'stopped';
-    const viewer = new ComponentViewerInstance();
-    await viewer.readModel(FAULT_REPORTS, session, new GDBTargetDebugTracker());
-    await viewer.update();
-    return viewer.getGuiTree()?.find(node => node.name === 'Fault Reports')?.children;
+    const tree = await renderPeripheral('Fault_Reports.scvd', 0xE000ED00, registers);
+    return tree?.find(node => node.name === 'Fault Reports')?.children;
 }
 
 describe('Fault Reports', () => {
@@ -74,5 +77,33 @@ describe('Fault Reports', () => {
         expect(auxiliary?.value).toBe(summary);
         expect(auxiliary?.children.find(node => node.name === 'Status (AFSR)')?.value)
             .toBe(afsr ? summary : '0x00000000');
+    });
+});
+
+describe('NVIC vector handlers', () => {
+    it('shows status and priority in both IRQ summaries and the Priority child', async () => {
+        const registers = Buffer.alloc(0x1000);
+        registers.writeUInt32LE(2, 0x010); // SysTick CTRL.TICKINT
+        registers.writeUInt8(240, 0xD23); // SysTick priority in SHPR3
+        registers.writeUInt32LE(2, 0x100); // ISER0: IRQ 1 enabled
+        registers.writeUInt32LE(1, 0x200); // ISPR0: IRQ 0 pending
+        registers.writeUInt32LE(2, 0x300); // IABR0: IRQ 1 active
+        registers.writeUInt8(255, 0x401); // IPR byte for IRQ 1
+
+        const tree = await renderPeripheral('Nested_Vectored_Interrupt_Controller.scvd', 0xE000E000, registers);
+        const nvic = tree?.find(node => node.name === 'Nested Vectored Interrupt Controller');
+        const handlers = nvic?.children.find(node => node.name === 'Vector Handlers')?.children;
+        const cases = [
+            { name: 'Non-maskable Interrupt (NMI)', status: 'EN 1, PEND 0, ACT 0', priority: -2 },
+            { name: 'Hard Fault (HARDFAULT)', status: 'EN 1, PEND 0, ACT 0', priority: -1 },
+            { name: 'System Tick Timer (SYSTICK)', status: 'EN 1, PEND 0, ACT 0', priority: 240 },
+            { name: 'IRQ_0', status: 'EN 0, PEND 1, ACT 0', priority: 0 },
+            { name: 'IRQ_1', status: 'EN 1, PEND 0, ACT 1', priority: 255 },
+        ];
+        for (const { name, status, priority } of cases) {
+            const row = handlers?.find(node => node.name === name);
+            expect(row).toMatchObject({ name, value: `${status}, PRIO ${priority}` });
+            expect(row?.children.find(node => node.name === 'Priority')?.value).toBe(String(priority));
+        }
     });
 });
