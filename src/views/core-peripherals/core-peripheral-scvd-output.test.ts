@@ -94,15 +94,15 @@ describe('NVIC vector handlers', () => {
         const nvic = tree?.find(node => node.name === 'Nested Vectored Interrupt Controller');
         const handlers = nvic?.children.find(node => node.name === 'Vector Handlers')?.children;
         const cases = [
-            { name: 'Non-maskable Interrupt (NMI)', status: 'EN 1, PEND 0, ACT 0', priority: -2 },
-            { name: 'Hard Fault (HARDFAULT)', status: 'EN 1, PEND 0, ACT 0', priority: -1 },
-            { name: 'System Tick Timer (SYSTICK)', status: 'EN 1, PEND 0, ACT 0', priority: 240 },
-            { name: 'IRQ_0', status: 'EN 0, PEND 1, ACT 0', priority: 0 },
-            { name: 'IRQ_1', status: 'EN 1, PEND 0, ACT 1', priority: 255 },
+            { name: 'Non-maskable Interrupt (NMI)', status: 'en 1, pend 0, act 0', priority: -2 },
+            { name: 'Hard Fault (HARDFAULT)', status: 'en 1, pend 0, act 0', priority: -1 },
+            { name: 'System Tick Timer (SYSTICK)', status: 'en 1, pend 0, act 0', priority: 240 },
+            { name: 'IRQ_0', status: 'en 0, pend 1, act 0', priority: 0 },
+            { name: 'IRQ_1', status: 'en 1, pend 0, act 1', priority: 255 },
         ];
         for (const { name, status, priority } of cases) {
             const row = handlers?.find(node => node.name === name);
-            expect(row).toMatchObject({ name, value: `${status}, PRIO ${priority}` });
+            expect(row).toMatchObject({ name, value: `${status}, prio ${priority}` });
             expect(row?.children.find(node => node.name === 'Priority')?.value).toBe(String(priority));
         }
     });
