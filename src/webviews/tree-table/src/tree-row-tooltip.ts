@@ -34,12 +34,13 @@ export function buildRowTooltip(row: FlatRow): TooltipContent | undefined {
     const truncated = firstChildLine + children.length > maxBodyLines;
     bodyLines.length = Math.min(firstChildLine, maxBodyLines);
     bodyLines.push(...children.slice(0, maxBodyLines - bodyLines.length));
+    const tooltip: TooltipContent = { head, bodyLines };
     if (firstChildLine < bodyLines.length && (head || firstChildLine > 0)) {
-        bodyLines.splice(firstChildLine, 0, '');
+        tooltip.childSectionStart = firstChildLine;
     }
     if (truncated) {
         bodyLines.push('...');
     }
 
-    return head || bodyLines.length ? { head, bodyLines } : undefined;
+    return head || bodyLines.length ? tooltip : undefined;
 }

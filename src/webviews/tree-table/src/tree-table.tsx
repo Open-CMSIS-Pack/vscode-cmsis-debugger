@@ -229,11 +229,13 @@ export function TreeTable({ vscodeApi }: TreeTableProps): React.ReactElement {
             const style = window.getComputedStyle(el);
             const verticalInsets = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
                 + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
-            const viewportLines = Math.floor((vh - verticalInsets - 8) / parseFloat(style.lineHeight));
+            const sectionGap = tooltipContent.childSectionStart === undefined
+                ? 0
+                : parseFloat(style.getPropertyValue('--tooltip-section-gap'));
+            const viewportLines = Math.floor((vh - verticalInsets - sectionGap - 8) / parseFloat(style.lineHeight));
             const lines = tooltipContent.bodyLines ?? [];
-            const separatorLines = Number(lines.includes(''));
             const trailingMarkerLines = Number(lines.at(-1) === '...');
-            const maxLines = MAX_TOOLTIP_TEXT_LINES + separatorLines + trailingMarkerLines;
+            const maxLines = MAX_TOOLTIP_TEXT_LINES + trailingMarkerLines;
             el.style.webkitLineClamp = String(Math.max(1, Math.min(viewportLines, maxLines)));
 
             const rect = el.getBoundingClientRect();
@@ -331,10 +333,9 @@ export function TreeTable({ vscodeApi }: TreeTableProps): React.ReactElement {
                 >
                     {tooltipContent.head && <strong>{tooltipContent.head}</strong>}
                     {tooltipContent.bodyLines?.map((line, i) => (
-                        <React.Fragment key={i}>
-                            {(i > 0 || tooltipContent.head) && <br />}
+                        <div key={i} className={i === tooltipContent.childSectionStart ? 'tooltip-child-section' : undefined}>
                             {line}
-                        </React.Fragment>
+                        </div>
                     ))}
                 </div>
             )}

@@ -25,17 +25,17 @@ const children = ['Enabled: 0', 'Flags: zero, carry'];
 describe('buildRowTooltip', () => {
     it('places info below explicit value text and separates the child section', () => {
         expect(buildRowTooltip({ ...row, tooltipBody: ['Value: 0x00'], tooltipInfo: info, tooltipChildren: children }))
-            .toEqual({ head: 'IRQ', bodyLines: ['Value: 0x00', info, '', ...children] });
+            .toEqual({ head: 'IRQ', bodyLines: ['Value: 0x00', info, ...children], childSectionStart: 2 });
     });
 
     it('separates children from the heading when value and info are absent', () => {
         expect(buildRowTooltip({ ...row, value: 'En 0, Pend 0, Act 0, Prio 0', tooltipChildren: children }))
-            .toEqual({ head: 'IRQ', bodyLines: ['', ...children] });
+            .toEqual({ head: 'IRQ', bodyLines: children, childSectionStart: 0 });
     });
 
     it('places info directly above the separator when there is no explicit value', () => {
         expect(buildRowTooltip({ ...row, tooltipInfo: info, tooltipChildren: children }))
-            .toEqual({ head: 'IRQ', bodyLines: [info, '', ...children] });
+            .toEqual({ head: 'IRQ', bodyLines: [info, ...children], childSectionStart: 1 });
     });
 
     it('preserves leaf value formatting and appends info without a separator', () => {
@@ -55,13 +55,13 @@ describe('buildRowTooltip', () => {
     it('shows all children when the heading and 14 child lines fit', () => {
         const childLines = Array.from({ length: 14 }, (_, i) => `IRQ ${i}`);
         expect(buildRowTooltip({ ...row, tooltipChildren: childLines }))
-            .toEqual({ head: 'IRQ', bodyLines: ['', ...childLines] });
+            .toEqual({ head: 'IRQ', bodyLines: childLines, childSectionStart: 0 });
     });
 
     it('reserves space for the heading, value and info before truncating children', () => {
         const childLines = Array.from({ length: 30 }, (_, i) => `IRQ ${i}`);
         expect(buildRowTooltip({ ...row, tooltipBody: ['Value: 0x00'], tooltipInfo: info, tooltipChildren: childLines }))
-            .toEqual({ head: 'IRQ', bodyLines: ['Value: 0x00', info, '', ...childLines.slice(0, 12), '...'] });
+            .toEqual({ head: 'IRQ', bodyLines: ['Value: 0x00', info, ...childLines.slice(0, 12), '...'], childSectionStart: 2 });
     });
 
     it('uses the entire text budget without a heading and skips a separator before omitted children', () => {

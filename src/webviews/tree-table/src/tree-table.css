@@ -205,6 +205,7 @@ body.resizing * { cursor: col-resize !important; }
 
 /* Custom tooltip */
 .custom-tooltip {
+    --tooltip-section-gap: 4px;
     display: none;
     position: fixed;
     z-index: 100;
@@ -227,4 +228,12 @@ body.resizing * { cursor: col-resize !important; }
 .custom-tooltip.visible {
     display: -webkit-box;
     -webkit-box-orient: vertical;
+}
+
+.custom-tooltip strong {
+    display: block;
+}
+
+.tooltip-child-section {
+    margin-top: var(--tooltip-section-gap);
 }

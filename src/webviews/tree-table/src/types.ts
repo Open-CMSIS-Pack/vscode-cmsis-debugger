@@ -78,6 +78,8 @@ export interface TooltipContent {
     head?: string;
     /** Body lines, each rendered on its own line. */
     bodyLines?: string[];
+    /** Index of the first visible child line when it follows the heading, value or description. */
+    childSectionStart?: number;
 }
 
 /** Extension host → webview: replace entire table contents. */
