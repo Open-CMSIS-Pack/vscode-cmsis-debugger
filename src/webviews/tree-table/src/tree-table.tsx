@@ -15,9 +15,10 @@
  */
 // generated with AI
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FlatRow, HostToWebviewMessage, TooltipContent, WebviewToHostMessage } from './types';
 import { TreeRow } from './tree-row';
+import { MAX_TOOLTIP_TEXT_LINES } from './tree-row-tooltip';
 
 export interface VsCodeApi {
     postMessage(msg: WebviewToHostMessage): void;
@@ -217,20 +218,36 @@ export function TreeTable({ vscodeApi }: TreeTableProps): React.ReactElement {
         setTooltipContent(undefined);
     }, []);
 
-    // Clamp tooltip into viewport after it becomes visible
-    useEffect(() => {
+    // Fit wrapped tooltip text and position it inside the webview.
+    useLayoutEffect(() => {
         const el = tooltipRef.current;
-        if (!tooltipVisible || !el) return;
-        const rect = el.getBoundingClientRect();
-        const vw = window.innerWidth;
-        const vh = window.innerHeight;
-        let left = tooltipPos.x + 12;
-        let top = tooltipPos.y + 16;
-        if (left + rect.width > vw) { left = Math.max(0, vw - rect.width - 4); }
-        if (top + rect.height > vh) { top = Math.max(0, tooltipPos.y - rect.height - 8); }
-        el.style.left = `${left}px`;
-        el.style.top = `${top}px`;
-    }, [tooltipVisible, tooltipPos]);
+        if (!el || !tooltipContent) return;
+
+        const fitTooltip = () => {
+            const vw = window.innerWidth;
+            const vh = window.innerHeight;
+            const style = window.getComputedStyle(el);
+            const verticalInsets = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
+                + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+            const viewportLines = Math.floor((vh - verticalInsets - 8) / parseFloat(style.lineHeight));
+            const lines = tooltipContent.bodyLines ?? [];
+            const separatorLines = Number(lines.includes(''));
+            const trailingMarkerLines = Number(lines.at(-1) === '...');
+            const maxLines = MAX_TOOLTIP_TEXT_LINES + separatorLines + trailingMarkerLines;
+            el.style.webkitLineClamp = String(Math.max(1, Math.min(viewportLines, maxLines)));
+
+            const rect = el.getBoundingClientRect();
+            let left = tooltipPos.x + 12;
+            let top = tooltipPos.y + 16;
+            if (left + rect.width > vw) { left = Math.max(0, vw - rect.width - 4); }
+            if (top + rect.height > vh) { top = Math.max(0, tooltipPos.y - rect.height - 8); }
+            el.style.left = `${left}px`;
+            el.style.top = `${top}px`;
+        };
+        fitTooltip();
+        window.addEventListener('resize', fitTooltip);
+        return () => window.removeEventListener('resize', fitTooltip);
+    }, [tooltipVisible, tooltipContent, tooltipPos]);
 
     // Throttle scroll persistence to once per animation frame
     const handleScroll = useCallback(() => {

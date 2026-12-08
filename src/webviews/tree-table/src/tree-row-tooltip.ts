@@ -17,6 +17,8 @@
 
 import type { FlatRow, TooltipContent } from './types';
 
+export const MAX_TOOLTIP_TEXT_LINES = 15;
+
 export function buildRowTooltip(row: FlatRow): TooltipContent | undefined {
     const head = (row.tooltipHead ?? row.name).trim();
     const children = row.tooltipChildren ?? [];
@@ -27,11 +29,16 @@ export function buildRowTooltip(row: FlatRow): TooltipContent | undefined {
     if (row.tooltipInfo) {
         bodyLines.push(row.tooltipInfo);
     }
-    if (children.length) {
-        if (head || bodyLines.length) {
-            bodyLines.push('');
-        }
-        bodyLines.push(...children);
+    const firstChildLine = bodyLines.length;
+    const maxBodyLines = MAX_TOOLTIP_TEXT_LINES - Number(Boolean(head));
+    const truncated = firstChildLine + children.length > maxBodyLines;
+    bodyLines.length = Math.min(firstChildLine, maxBodyLines);
+    bodyLines.push(...children.slice(0, maxBodyLines - bodyLines.length));
+    if (firstChildLine < bodyLines.length && (head || firstChildLine > 0)) {
+        bodyLines.splice(firstChildLine, 0, '');
+    }
+    if (truncated) {
+        bodyLines.push('...');
     }
 
     return head || bodyLines.length ? { head, bodyLines } : undefined;

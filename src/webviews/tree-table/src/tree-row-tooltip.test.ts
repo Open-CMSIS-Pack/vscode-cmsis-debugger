@@ -51,4 +51,28 @@ describe('buildRowTooltip', () => {
             .toEqual({ head: '', bodyLines: children });
         expect(buildRowTooltip({ ...row, name: '', value: '  ' })).toBeUndefined();
     });
+
+    it('shows all children when the heading and 14 child lines fit', () => {
+        const childLines = Array.from({ length: 14 }, (_, i) => `IRQ ${i}`);
+        expect(buildRowTooltip({ ...row, tooltipChildren: childLines }))
+            .toEqual({ head: 'IRQ', bodyLines: ['', ...childLines] });
+    });
+
+    it('reserves space for the heading, value and info before truncating children', () => {
+        const childLines = Array.from({ length: 30 }, (_, i) => `IRQ ${i}`);
+        expect(buildRowTooltip({ ...row, tooltipBody: ['Value: 0x00'], tooltipInfo: info, tooltipChildren: childLines }))
+            .toEqual({ head: 'IRQ', bodyLines: ['Value: 0x00', info, '', ...childLines.slice(0, 12), '...'] });
+    });
+
+    it('uses the entire text budget without a heading and skips a separator before omitted children', () => {
+        const valueLines = Array.from({ length: 15 }, (_, i) => `Value ${i}`);
+        expect(buildRowTooltip({ ...row, name: '', tooltipBody: valueLines, tooltipChildren: children }))
+            .toEqual({ head: '', bodyLines: [...valueLines, '...'] });
+    });
+
+    it('also truncates long leaf values', () => {
+        const valueLines = Array.from({ length: 20 }, (_, i) => `Value ${i}`);
+        expect(buildRowTooltip({ ...row, value: valueLines.join(', ') }))
+            .toEqual({ head: 'IRQ', bodyLines: [...valueLines.slice(0, 14), '...'] });
+    });
 });
