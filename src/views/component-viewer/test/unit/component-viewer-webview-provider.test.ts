@@ -282,7 +282,11 @@ describe('ComponentViewerWebviewProvider', () => {
         expect(rows).toHaveLength(1);
         expect(rows[0]).toMatchObject({
             name: 'Parent', expanded: false, tooltipInfo: 'Parent description',
-            tooltipChildren: ['Flags: zero, carry', 'Details', '0'],
+            tooltipChildren: [
+                { label: 'Flags', value: 'zero, carry' },
+                { label: 'Details', value: '' },
+                { label: '', value: '0' },
+            ],
         });
     });
 
@@ -309,8 +313,9 @@ describe('ComponentViewerWebviewProvider', () => {
         webviewProvider.resolveWebviewView(view, {} as never, {} as never);
         await flush();
         const rows = getLastUpdateMessage()?.rows ?? [];
-        expect(rows[0]?.tooltipChildren).toEqual(['Kernel Tick Count: 0']);
-        expect(rows.find(row => row.id === 'counters')?.tooltipChildren).toEqual(['Thread objects: Alloc: 0']);
+        expect(rows[0]?.tooltipChildren).toEqual([{ label: 'Kernel Tick Count', value: '0' }]);
+        expect(rows.find(row => row.id === 'counters')?.tooltipChildren)
+            .toEqual([{ label: 'Thread objects', value: 'Alloc: 0' }]);
     });
 
     it('keeps group names in a preview when all immediate children lack values', async () => {
@@ -338,7 +343,9 @@ describe('ComponentViewerWebviewProvider', () => {
         const { view, getLastUpdateMessage } = makeMockWebviewView();
         webviewProvider.resolveWebviewView(view, {} as never, {} as never);
         await flush();
-        expect(getLastUpdateMessage()?.rows[0]?.tooltipChildren).toEqual(['System', 'Threads']);
+        expect(getLastUpdateMessage()?.rows[0]?.tooltipChildren).toEqual([
+            { label: 'System', value: '' }, { label: 'Threads', value: '' },
+        ]);
     });
 
     it('auto-expands filtered terms in serialized rows', async () => {
@@ -358,7 +365,10 @@ describe('ComponentViewerWebviewProvider', () => {
         await flush();
         const rows = getLastUpdateMessage()?.rows ?? [];
         expect(rows.map(row => row.name)).toEqual(['Parent', 'MatchChild']);
-        expect(rows[0]).toMatchObject({ expanded: true, tooltipChildren: ['MatchChild: Value', 'Priority: 128'] });
+        expect(rows[0]).toMatchObject({
+            expanded: true,
+            tooltipChildren: [{ label: 'MatchChild', value: 'Value' }, { label: 'Priority', value: '128' }],
+        });
     });
 
     it('sends a new update message when refresh() is called', async () => {

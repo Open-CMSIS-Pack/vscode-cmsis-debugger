@@ -70,6 +70,9 @@ export function TreeTable({ vscodeApi }: TreeTableProps): React.ReactElement {
     const [tooltipPos, setTooltipPos] = useState({ x: 0, y: 0 });
     const [tooltipVisible, setTooltipVisible] = useState(false);
     const tooltipRef = useRef<HTMLDivElement>(null);
+    const tooltipTextRef = useRef<HTMLDivElement>(null);
+    const tooltipEntriesRef = useRef<HTMLDivElement>(null);
+    const tooltipEllipsisRef = useRef<HTMLDivElement>(null);
 
     const resetLocalViewState = useCallback(() => {
         const firstRow = tableContainerRef.current?.querySelector('tr');
@@ -221,7 +224,11 @@ export function TreeTable({ vscodeApi }: TreeTableProps): React.ReactElement {
     // Fit wrapped tooltip text and position it inside the webview.
     useLayoutEffect(() => {
         const el = tooltipRef.current;
-        if (!el || !tooltipContent) return;
+        const text = tooltipTextRef.current;
+        const entries = tooltipEntriesRef.current;
+        const table = entries?.querySelector('table');
+        const ellipsis = tooltipEllipsisRef.current;
+        if (!el || !text || !ellipsis || !tooltipContent) return;
 
         const fitTooltip = () => {
             const vw = window.innerWidth;
@@ -229,14 +236,33 @@ export function TreeTable({ vscodeApi }: TreeTableProps): React.ReactElement {
             const style = window.getComputedStyle(el);
             const verticalInsets = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
                 + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
-            const sectionGap = tooltipContent.childSectionStart === undefined
-                ? 0
-                : parseFloat(style.getPropertyValue('--tooltip-section-gap'));
-            const viewportLines = Math.floor((vh - verticalInsets - sectionGap - 8) / parseFloat(style.lineHeight));
-            const lines = tooltipContent.bodyLines ?? [];
-            const trailingMarkerLines = Number(lines.at(-1) === '...');
-            const maxLines = MAX_TOOLTIP_TEXT_LINES + trailingMarkerLines;
-            el.style.webkitLineClamp = String(Math.max(1, Math.min(viewportLines, maxLines)));
+            const lineHeight = parseFloat(style.lineHeight);
+            const maxHeight = MAX_TOOLTIP_TEXT_LINES * lineHeight;
+            const availableHeight = vh - verticalInsets - 8;
+            text.style.webkitLineClamp = '';
+            if (entries) entries.hidden = false;
+            const sectionGap = entries ? parseFloat(window.getComputedStyle(entries).marginTop) : 0;
+            const contentHeight = text.getBoundingClientRect().height + (table?.getBoundingClientRect().height ?? 0);
+            const truncated = tooltipContent.truncated || contentHeight > Math.min(maxHeight, availableHeight - sectionGap);
+            ellipsis.hidden = !truncated;
+            const viewportHeight = availableHeight - (truncated ? lineHeight : 0);
+            const textLines = Math.floor(Math.min(maxHeight, viewportHeight) / lineHeight);
+            text.style.webkitLineClamp = String(Math.max(1, textLines));
+
+            if (entries && table) {
+                const textHeight = text.getBoundingClientRect().height;
+                const tableBudget = Math.min(maxHeight, viewportHeight - sectionGap) - textHeight;
+                const tableTop = table.getBoundingClientRect().top;
+                let fittedHeight = 0;
+                // Preserve column widths while cutting the preview at a row boundary.
+                for (const row of table.rows) {
+                    const rowBottom = row.getBoundingClientRect().bottom - tableTop;
+                    row.style.visibility = rowBottom <= tableBudget ? '' : 'hidden';
+                    if (rowBottom <= tableBudget) fittedHeight = rowBottom;
+                }
+                entries.style.height = `${fittedHeight}px`;
+                entries.hidden = fittedHeight === 0;
+            }
 
             const rect = el.getBoundingClientRect();
             let left = tooltipPos.x + 12;
@@ -331,12 +357,25 @@ export function TreeTable({ vscodeApi }: TreeTableProps): React.ReactElement {
                     ref={tooltipRef}
                     className="custom-tooltip visible"
                 >
-                    {tooltipContent.head && <strong>{tooltipContent.head}</strong>}
-                    {tooltipContent.bodyLines?.map((line, i) => (
-                        <div key={i} className={i === tooltipContent.childSectionStart ? 'tooltip-child-section' : undefined}>
-                            {line}
+                    <div className="tooltip-text" ref={tooltipTextRef}>
+                        {tooltipContent.head && <strong>{tooltipContent.head}</strong>}
+                        {tooltipContent.bodyLines.map((line, i) => <div key={i}>{line}</div>)}
+                    </div>
+                    {tooltipContent.entries.length > 0 && (
+                        <div className="tooltip-entries" ref={tooltipEntriesRef}>
+                            <table>
+                                <tbody>
+                                    {tooltipContent.entries.map(({ label, value }, i) => (
+                                        <tr key={i}>
+                                            <th scope="row">{label}</th>
+                                            <td>{value}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
                         </div>
-                    ))}
+                    )}
+                    <div ref={tooltipEllipsisRef} hidden>...</div>
                 </div>
             )}
         </div>

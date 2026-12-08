@@ -51,8 +51,8 @@ export interface FlatRow {
     tooltipBody?: string | string[];
     /** Plain-text description of the current row. */
     tooltipInfo?: string;
-    /** Preformatted name/value lines for the immediate children. */
-    tooltipChildren?: string[];
+    /** Labels and formatted values for the immediate children. */
+    tooltipChildren?: TooltipEntry[];
     /**
      * When `true` the row shows a lock/unlock button (opt-in per row).
      * Only evaluated when the table-level `features.lockable` flag is set.
@@ -72,14 +72,17 @@ export interface TreeTableFeatures {
     unlockTooltip?: string;
 }
 
+export interface TooltipEntry {
+    label: string;
+    value: string;
+}
+
 /** Structured tooltip content rendered as React text nodes. */
 export interface TooltipContent {
-    /** Bold heading line. */
-    head?: string;
-    /** Body lines, each rendered on its own line. */
-    bodyLines?: string[];
-    /** Index of the first visible child line when it follows the heading, value or description. */
-    childSectionStart?: number;
+    head: string;
+    bodyLines: string[];
+    entries: TooltipEntry[];
+    truncated: boolean;
 }
 
 /** Extension host → webview: replace entire table contents. */

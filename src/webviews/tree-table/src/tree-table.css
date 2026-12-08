@@ -205,7 +205,6 @@ body.resizing * { cursor: col-resize !important; }
 
 /* Custom tooltip */
 .custom-tooltip {
-    --tooltip-section-gap: 4px;
     display: none;
     position: fixed;
     z-index: 100;
@@ -226,14 +225,45 @@ body.resizing * { cursor: col-resize !important; }
 }
 
 .custom-tooltip.visible {
+    display: block;
+}
+
+.tooltip-text {
     display: -webkit-box;
     -webkit-box-orient: vertical;
+    overflow: hidden;
 }
 
 .custom-tooltip strong {
     display: block;
 }
 
-.tooltip-child-section {
-    margin-top: var(--tooltip-section-gap);
+.tooltip-entries {
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+
+.tooltip-text:not(:empty) + .tooltip-entries {
+    margin-top: 4px;
+}
+
+.tooltip-entries table {
+    table-layout: auto;
+    border-spacing: 0;
+}
+
+.tooltip-entries th,
+.tooltip-entries td {
+    height: auto;
+    padding: 0;
+    color: inherit;
+    font-weight: normal;
+    line-height: inherit;
+    text-align: left;
+    vertical-align: top;
+    white-space: normal;
+}
+
+.tooltip-entries th {
+    padding-inline-end: 10px;
 }

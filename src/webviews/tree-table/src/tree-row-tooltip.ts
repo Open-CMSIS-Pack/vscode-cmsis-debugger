@@ -29,18 +29,11 @@ export function buildRowTooltip(row: FlatRow): TooltipContent | undefined {
     if (row.tooltipInfo) {
         bodyLines.push(row.tooltipInfo);
     }
-    const firstChildLine = bodyLines.length;
     const maxBodyLines = MAX_TOOLTIP_TEXT_LINES - Number(Boolean(head));
-    const truncated = firstChildLine + children.length > maxBodyLines;
-    bodyLines.length = Math.min(firstChildLine, maxBodyLines);
-    bodyLines.push(...children.slice(0, maxBodyLines - bodyLines.length));
-    const tooltip: TooltipContent = { head, bodyLines };
-    if (firstChildLine < bodyLines.length && (head || firstChildLine > 0)) {
-        tooltip.childSectionStart = firstChildLine;
-    }
-    if (truncated) {
-        bodyLines.push('...');
-    }
-
-    return head || bodyLines.length ? tooltip : undefined;
+    return head || bodyLines.length || children.length ? {
+        head,
+        bodyLines: bodyLines.slice(0, maxBodyLines),
+        entries: children.slice(0, Math.max(0, maxBodyLines - bodyLines.length)),
+        truncated: bodyLines.length + children.length > maxBodyLines,
+    } : undefined;
 }
