@@ -79,30 +79,18 @@ jest.mock('../../../../logger', () => ({
 import { ComponentViewerTreeDataProvider } from '../../component-viewer-tree-view';
 import { ComponentViewerWebviewProvider } from '../../component-viewer-webview-provider';
 
-type TestGui = ScvdGuiInterface & {
-    getGuiName: () => string | undefined;
-    getGuiValue: () => string | undefined;
-    getGuiId: () => string | undefined;
-    getGuiLineInfo: () => string | undefined;
-    hasGuiChildren: () => boolean;
-    getGuiChildren: () => ScvdGuiInterface[];
-    getGuiEntry: () => { name: string | undefined; value: string | undefined };
-    getGuiConditionResult: () => boolean;
-    isRootInstance?: boolean;
-    isLocked?: boolean;
-};
-
-const makeGui = (opts: Partial<TestGui> & { getGuiChildren?: () => ScvdGuiInterface[] }): TestGui => ({
-    getGuiName: opts.getGuiName ?? (() => 'Node'),
-    getGuiValue: opts.getGuiValue ?? (() => 'Value'),
-    getGuiId: opts.getGuiId ?? (() => 'id-1'),
-    getGuiLineInfo: opts.getGuiLineInfo ?? (() => undefined),
-    hasGuiChildren: opts.hasGuiChildren ?? (() => false),
-    getGuiChildren: opts.getGuiChildren ?? (() => []),
-    getGuiEntry: opts.getGuiEntry ?? (() => ({ name: 'Node', value: 'Value' })),
-    getGuiConditionResult: opts.getGuiConditionResult ?? (() => true),
-    isRootInstance: opts.isRootInstance ?? false,
-    isLocked: opts.isLocked ?? false,
+const makeGui = (opts: Partial<ScvdGuiInterface>): ScvdGuiInterface => ({
+    getGuiName: () => 'Node',
+    getGuiValue: () => 'Value',
+    getGuiId: () => 'id-1',
+    getGuiLineInfo: () => undefined,
+    hasGuiChildren: () => false,
+    getGuiChildren: () => [],
+    getGuiEntry: () => ({ name: 'Node', value: 'Value' }),
+    getGuiConditionResult: () => true,
+    isRootInstance: false,
+    isLocked: false,
+    ...opts,
 });
 
 /** Create a mock WebviewView with message capture. */
@@ -242,6 +230,9 @@ describe('ComponentViewerWebviewProvider', () => {
         expect(msg?.rows[0].name).toBe('MyName');
         expect(msg?.rows[0].value).toBe('MyVal');
         expect(msg?.rows[0].id).toBe('r1');
+        expect(msg?.rows[0]).not.toHaveProperty('tooltipBody');
+        expect(msg?.rows[0]).not.toHaveProperty('tooltipInfo');
+        expect(msg?.rows[0]).not.toHaveProperty('tooltipChildren');
     });
 
     it('includes children of expanded nodes', async () => {
@@ -263,13 +254,23 @@ describe('ComponentViewerWebviewProvider', () => {
         expect(rows.some(r => r.name === 'Child')).toBe(true);
     });
 
-    it('does not include children of collapsed nodes', async () => {
-        const child = makeGui({ getGuiName: () => 'HiddenChild', getGuiId: () => 'c1' });
+    it('shows only immediate children in the tooltip of a collapsed row', async () => {
+        const child = makeGui({
+            getGuiName: () => 'Flags',
+            getGuiValue: () => 'zero, carry',
+            info: 'Child description',
+            hasGuiChildren: () => true,
+            getGuiChildren: () => [makeGui({ getGuiName: () => 'Grandchild' })],
+        });
+        const nameOnly = makeGui({ getGuiName: () => 'Details', getGuiValue: () => undefined });
+        const valueOnly = makeGui({ getGuiName: () => undefined, getGuiValue: () => '0' });
+        const blank = makeGui({ getGuiName: () => ' ', getGuiValue: () => '' });
         const parent = makeGui({
             getGuiName: () => 'Parent',
             getGuiId: () => 'p1',
+            info: 'Parent description',
             hasGuiChildren: () => true,
-            getGuiChildren: () => [child],
+            getGuiChildren: () => [child, nameOnly, blank, valueOnly],
         });
         dataProvider.setRoots([parent]);
         // Not expanded
@@ -278,17 +279,83 @@ describe('ComponentViewerWebviewProvider', () => {
         webviewProvider.resolveWebviewView(view, {} as never, {} as never);
         await flush();
         const rows = getLastUpdateMessage()?.rows ?? [];
-        expect(rows.some(r => r.name === 'Parent')).toBe(true);
-        expect(rows.some(r => r.name === 'HiddenChild')).toBe(false);
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({
+            name: 'Parent', expanded: false, tooltipInfo: 'Parent description',
+            tooltipChildren: [
+                { label: 'Flags', value: 'zero, carry' },
+                { label: 'Details', value: '' },
+                { label: '', value: '0' },
+            ],
+        });
+    });
+
+    it('omits groups without values from a mixed preview and keeps their own details available', async () => {
+        const counter = makeGui({ getGuiName: () => 'Thread objects', getGuiValue: () => 'Alloc: 0' });
+        const counters = makeGui({
+            getGuiId: () => 'counters',
+            getGuiName: () => 'Object Memory usage counters',
+            getGuiValue: () => '',
+            hasGuiChildren: () => true,
+            getGuiChildren: () => [counter],
+        });
+        const tickCount = makeGui({ getGuiName: () => 'Kernel Tick Count', getGuiValue: () => '0' });
+        const system = makeGui({
+            getGuiId: () => 'system',
+            getGuiName: () => 'System',
+            hasGuiChildren: () => true,
+            getGuiChildren: () => [counters, tickCount],
+        });
+        dataProvider.setRoots([system]);
+        dataProvider.setElementExpanded(system, true);
+
+        const { view, getLastUpdateMessage } = makeMockWebviewView();
+        webviewProvider.resolveWebviewView(view, {} as never, {} as never);
+        await flush();
+        const rows = getLastUpdateMessage()?.rows ?? [];
+        expect(rows[0]?.tooltipChildren).toEqual([{ label: 'Kernel Tick Count', value: '0' }]);
+        expect(rows.find(row => row.id === 'counters')?.tooltipChildren)
+            .toEqual([{ label: 'Thread objects', value: 'Alloc: 0' }]);
+    });
+
+    it('keeps group names in a preview when all immediate children lack values', async () => {
+        const child = makeGui({});
+        const system = makeGui({
+            getGuiName: () => 'System',
+            getGuiValue: () => undefined,
+            hasGuiChildren: () => true,
+            getGuiChildren: () => [child],
+        });
+        const threads = makeGui({
+            getGuiName: () => 'Threads',
+            getGuiValue: () => '  ',
+            hasGuiChildren: () => true,
+            getGuiChildren: () => [child],
+        });
+        const rtx = makeGui({
+            getGuiId: () => 'rtx',
+            getGuiName: () => 'RTX RTOS',
+            hasGuiChildren: () => true,
+            getGuiChildren: () => [system, threads],
+        });
+        dataProvider.setRoots([rtx]);
+
+        const { view, getLastUpdateMessage } = makeMockWebviewView();
+        webviewProvider.resolveWebviewView(view, {} as never, {} as never);
+        await flush();
+        expect(getLastUpdateMessage()?.rows[0]?.tooltipChildren).toEqual([
+            { label: 'System', value: '' }, { label: 'Threads', value: '' },
+        ]);
     });
 
     it('auto-expands filtered terms in serialized rows', async () => {
         const child = makeGui({ getGuiName: () => 'MatchChild', getGuiId: () => 'c1' });
+        const hidden = makeGui({ getGuiName: () => 'Priority', getGuiValue: () => '128', getGuiId: () => 'c2' });
         const parent = makeGui({
             getGuiName: () => 'Parent',
             getGuiId: () => 'p1',
             hasGuiChildren: () => true,
-            getGuiChildren: () => [child],
+            getGuiChildren: () => [child, hidden],
         });
         dataProvider.setRoots([parent]);
         dataProvider.setFilter('MatchChild');
@@ -297,8 +364,11 @@ describe('ComponentViewerWebviewProvider', () => {
         webviewProvider.resolveWebviewView(view, {} as never, {} as never);
         await flush();
         const rows = getLastUpdateMessage()?.rows ?? [];
-        expect(rows.find(r => r.name === 'Parent')?.expanded).toBe(true);
-        expect(rows.some(r => r.name === 'MatchChild')).toBe(true);
+        expect(rows.map(row => row.name)).toEqual(['Parent', 'MatchChild']);
+        expect(rows[0]).toMatchObject({
+            expanded: true,
+            tooltipChildren: [{ label: 'MatchChild', value: 'Value' }, { label: 'Priority', value: '128' }],
+        });
     });
 
     it('sends a new update message when refresh() is called', async () => {

@@ -17,6 +17,7 @@
 
 import React, { useLayoutEffect, useRef } from 'react';
 import type { FlatRow, TooltipContent } from './types';
+import { buildRowTooltip } from './tree-row-tooltip';
 
 interface TreeRowProps {
     row: FlatRow;
@@ -33,14 +34,6 @@ interface TreeRowProps {
 
 const INDENT_PX = 16;
 
-function buildTooltip(head: string | undefined, body: string | undefined): TooltipContent | undefined {
-    const bodyLines = body ? body.split(/,\s*/) : undefined;
-    if (!head && !bodyLines) {
-        return undefined;
-    }
-    return { head, bodyLines };
-}
-
 function TreeRowInner({ row, lockable, lockTooltip, unlockTooltip, selected, onToggle, onLock, onSelect, onTooltipEnter, onTooltipLeave }: TreeRowProps): React.ReactElement {
     const indent = row.depth * INDENT_PX;
     const cellNameRef = useRef<HTMLTableCellElement>(null);
@@ -56,12 +49,8 @@ function TreeRowInner({ row, lockable, lockTooltip, unlockTooltip, selected, onT
     if (lockable && row.locked) { rowClasses.push('locked'); }
     if (selected) { rowClasses.push('selected'); }
 
-    const tooltip = buildTooltip(
-        row.tooltipHead ?? (row.name || undefined),
-        row.tooltipBody ?? (row.value || undefined),
-    );
-
     function handleMouseEnter(e: React.MouseEvent) {
+        const tooltip = buildRowTooltip(row);
         if (tooltip) {
             onTooltipEnter(tooltip, e);
         }

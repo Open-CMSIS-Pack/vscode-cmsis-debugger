@@ -210,6 +210,7 @@ body.resizing * { cursor: col-resize !important; }
     z-index: 100;
     max-width: min(90vw, 600px);
     width: max-content;
+    overflow: hidden;
     padding: 4px 8px;
     background: var(--vscode-editorHoverWidget-background, #2d2d30);
     color: var(--vscode-editorHoverWidget-foreground, #cccccc);
@@ -227,6 +228,44 @@ body.resizing * { cursor: col-resize !important; }
     display: block;
 }
 
+.tooltip-text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
 .custom-tooltip strong {
-    white-space: nowrap;
+    display: block;
+}
+
+.tooltip-entries {
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+
+.tooltip-text:not(:empty) + .tooltip-entries {
+    margin-top: 4px;
+}
+
+.tooltip-entries table {
+    width: auto;
+    max-width: 100%;
+    table-layout: auto;
+    border-spacing: 0;
+}
+
+.tooltip-entries th,
+.tooltip-entries td {
+    height: auto;
+    padding: 0;
+    color: inherit;
+    font-weight: normal;
+    line-height: inherit;
+    text-align: left;
+    vertical-align: top;
+    white-space: normal;
+}
+
+.tooltip-entries th {
+    padding-inline-end: 10px;
 }

@@ -48,6 +48,7 @@ describe('StatementItem', () => {
 
     it('creates GUI entries for named items', async () => {
         const node = new TestNode(undefined, { guiName: 'Item', guiValue: '42' });
+        node.info = ' Item description ';
         const stmt = new StatementItem(node, undefined);
         const ctx = createExecutionContext(node);
         const guiTree = new ScvdGuiTree(undefined);
@@ -57,10 +58,12 @@ describe('StatementItem', () => {
         const child = getOnlyChild(guiTree);
         expect(child.getGuiName()).toBe('Item');
         expect(child.getGuiValue()).toBe('42');
+        expect(child.info).toBe('Item description');
     });
 
     it('uses print children when gui name is missing and keeps non-print children', async () => {
         const node = new TestNode(undefined);
+        node.info = 'Item description';
         const stmt = new StatementItem(node, undefined);
 
         const printNode = new TestNode(node, { guiName: 'PrintName', guiValue: 'PrintValue' });
@@ -77,12 +80,14 @@ describe('StatementItem', () => {
         const child = getOnlyChild(guiTree);
         expect(child.getGuiName()).toBe('PrintName');
         expect(child.getGuiValue()).toBe('PrintValue');
+        expect(child.info).toBe('Item description');
         expect(child.children.every(guiChild => !guiChild.isPrint)).toBe(true);
         expect(child.children.length).toBe(1);
     });
 
     it('keeps empty items without gui name', async () => {
         const node = new TestNode(undefined);
+        node.info = '  ';
         const stmt = new StatementItem(node, undefined);
         const ctx = createExecutionContext(node);
         const guiTree = new ScvdGuiTree(undefined);
@@ -93,6 +98,7 @@ describe('StatementItem', () => {
         // When no property is specified, it should be displayed with empty string (matching C++ behavior)
         expect(child.getGuiName()).toBe('');
         expect(child.getGuiValue()).toBe('');
+        expect(child.info).toBeUndefined();
     });
 
     it('keeps print-only items and uses the print name/value', async () => {

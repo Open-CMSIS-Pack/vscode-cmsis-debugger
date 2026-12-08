@@ -26,8 +26,8 @@ export class ComponentViewerTreeDataProvider implements vscode.TreeDataProvider<
     private _roots: ScvdGuiInterface[] = [];
     private _expandedIds = new Set<string>();
     private readonly _parentById: Map<string, ScvdGuiInterface> = new Map();
-    private _filterTokens: string[] | undefined;
     private _filterPattern: string | undefined;
+    private _lowercaseFilterPattern: string | undefined;
     private _idGeneration: number = 0;
     private _savedExpandedIds: Set<string> | undefined;
     private _collapsedDuringFilter = new Set<string>();
@@ -47,10 +47,10 @@ export class ComponentViewerTreeDataProvider implements vscode.TreeDataProvider<
      */
     public setFilter(pattern: string | undefined, restoreExpandedState = true): void {
         this._filterPattern = pattern || undefined;
+        this._lowercaseFilterPattern = this._filterPattern?.toLowerCase();
         this._collapsedDuringFilter.clear();
         this._filterAutoExpandSuppressed = false;
-        if (pattern === undefined || pattern === '') {
-            this._filterTokens = undefined;
+        if (!this.isFilterActive) {
             // Restore pre-filter expanded state
             if (restoreExpandedState && this._savedExpandedIds !== undefined) {
                 this._expandedIds = this._savedExpandedIds;
@@ -67,15 +67,12 @@ export class ComponentViewerTreeDataProvider implements vscode.TreeDataProvider<
             // Increment generation so tree item IDs change, forcing VS Code to
             // treat nodes as new and respect our Expanded collapsibleState.
             this._idGeneration++;
-            // Split into lowercase tokens for fuzzy word matching:
-            // e.g. "ext int" matches "External Interrupt".
-            this._filterTokens = pattern.toLowerCase().split(/\s+/).filter(Boolean);
         }
         this.refresh();
     }
 
     public get isFilterActive(): boolean {
-        return this._filterTokens !== undefined;
+        return this._filterPattern !== undefined;
     }
 
     public get hasRoots(): boolean {
@@ -83,16 +80,15 @@ export class ComponentViewerTreeDataProvider implements vscode.TreeDataProvider<
     }
 
     /**
-     * Returns true if every filter token appears somewhere in the node's
-     * combined name and value text (case-insensitive).
-     * Returns true when no filter is active (no match restriction).
+     * Match the complete filter text within either cell of the row.
      */
     private nodeMatchesFilter(node: ScvdGuiInterface): boolean {
-        if (!this._filterTokens) {
+        const pattern = this._lowercaseFilterPattern;
+        if (pattern === undefined) {
             return true;
         }
-        const text = `${node.getGuiName() ?? ''} ${node.getGuiValue() ?? ''}`.toLowerCase();
-        return this._filterTokens.every(token => text.includes(token));
+        return (node.getGuiName() ?? '').toLowerCase().includes(pattern)
+            || (node.getGuiValue() ?? '').toLowerCase().includes(pattern);
     }
 
     /**
@@ -141,7 +137,7 @@ export class ComponentViewerTreeDataProvider implements vscode.TreeDataProvider<
         if (elementId === undefined) {
             return;
         }
-        if (this._filterTokens && !expanded) {
+        if (this.isFilterActive && !expanded) {
             // User collapsed this node: next expansion will bypass filtering.
             // Child expanded state is preserved — isManuallyExpandedZone()
             // in getTreeItem already prevents filter auto-expansion for the
@@ -175,7 +171,7 @@ export class ComponentViewerTreeDataProvider implements vscode.TreeDataProvider<
      * Used by the webview provider when the user clicks expand/collapse.
      */
     public toggleById(id: string, expanded: boolean): void {
-        if (this._filterTokens && !expanded) {
+        if (this.isFilterActive && !expanded) {
             this._collapsedDuringFilter.add(id);
         }
         if (expanded) {
@@ -187,7 +183,7 @@ export class ComponentViewerTreeDataProvider implements vscode.TreeDataProvider<
     }
 
     private isFilterAutoExpanded(element: ScvdGuiInterface): boolean {
-        return this._filterTokens !== undefined
+        return this.isFilterActive
             && !this._filterAutoExpandSuppressed
             && this.hasMatchingDescendant(element)
             && !this.isManuallyExpandedZone(element);
@@ -259,7 +255,7 @@ export class ComponentViewerTreeDataProvider implements vscode.TreeDataProvider<
     public getChildren(element?: ScvdGuiInterface): ScvdGuiInterface[] {
         const perfStartTime = perf?.startUi() ?? 0;
         if (!element) {
-            const roots = this._filterTokens
+            const roots = this.isFilterActive
                 ? this._roots.filter(root => this.nodeOrDescendantMatchesFilter(root))
                 : this._roots;
             perf?.endUi(perfStartTime, 'treeViewGetChildrenMs', 'treeViewGetChildrenCalls');
@@ -269,7 +265,7 @@ export class ComponentViewerTreeDataProvider implements vscode.TreeDataProvider<
         const children = element.getGuiChildren() || [];
         // Always apply filtering unless the user manually expanded this node
         // (or an ancestor) during the current filter session.
-        const filtered = (this._filterTokens && !this.isManuallyExpandedZone(element))
+        const filtered = (this.isFilterActive && !this.isManuallyExpandedZone(element))
             ? children.filter(child => this.nodeOrDescendantMatchesFilter(child))
             : children;
         perf?.endUi(perfStartTime, 'treeViewGetChildrenMs', 'treeViewGetChildrenCalls');
@@ -318,7 +314,7 @@ export class ComponentViewerTreeDataProvider implements vscode.TreeDataProvider<
 
     public collapseAllElements(): void {
         this._expandedIds.clear();
-        if (this._filterTokens) {
+        if (this.isFilterActive) {
             this._filterAutoExpandSuppressed = true;
             this._collapsedDuringFilter.clear();
         }

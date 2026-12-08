@@ -204,9 +204,10 @@ export class ComponentViewerWebviewProvider implements vscode.WebviewViewProvide
             if (!rawId) {
                 continue;
             }
-            const hasChildren = node.hasGuiChildren();
+            const children = node.getGuiChildren();
+            const hasChildren = children.length > 0;
             const expanded = hasChildren && this._dataProvider.isExpanded(node);
-            result.push({
+            const row: FlatRow = {
                 id: rawId,
                 depth,
                 hasChildren,
@@ -215,10 +216,29 @@ export class ComponentViewerWebviewProvider implements vscode.WebviewViewProvide
                 value: node.getGuiValue() ?? '',
                 lockEnabled: node.isRootInstance ?? false,
                 locked: node.isLocked ?? false,
-            });
+            };
+            if (node.info) {
+                row.tooltipInfo = node.info;
+            }
+            if (hasChildren) {
+                // Use the model so collapsed and filtered children appear in the hover.
+                const entries = children.map(child => ({
+                    child,
+                    label: child.getGuiName()?.trim() ?? '',
+                    value: child.getGuiValue()?.trim() ?? '',
+                }));
+                const hasValues = entries.some(({ value }) => value);
+                const preview = entries
+                    .filter(({ child, label, value }) => value || (label && (!hasValues || !child.hasGuiChildren())))
+                    .map(({ label, value }) => ({ label, value }));
+                if (preview.length > 0) {
+                    row.tooltipChildren = preview;
+                }
+            }
+            result.push(row);
             if (expanded) {
-                const children = this._dataProvider.getChildren(node);
-                result.push(...this.serializeNodes(children, depth + 1));
+                const visibleChildren = this._dataProvider.getChildren(node);
+                result.push(...this.serializeNodes(visibleChildren, depth + 1));
             }
         }
         return result;
