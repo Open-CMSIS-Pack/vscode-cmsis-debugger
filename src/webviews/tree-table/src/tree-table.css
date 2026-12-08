@@ -248,6 +248,8 @@ body.resizing * { cursor: col-resize !important; }
 }
 
 .tooltip-entries table {
+    width: auto;
+    max-width: 100%;
     table-layout: auto;
     border-spacing: 0;
 }
