@@ -1178,7 +1178,7 @@
     "basic-ftp": "6.2.6",
     "glob": "$glob",
     "katex": "0.19.1",
-    "minimatch": "11.0.9",
+    "minimatch": "11.0.10",
     "re2js": "2.10.0"
   }
 }
