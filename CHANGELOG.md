@@ -8,6 +8,8 @@
     - Adds data trace entries from symbols or expressions in the source editor, Watch, and Live Watch context menus.
     - Improves trace validation errors when symbol resolution is unavailable because an ELF file is missing.
 - Adds support for Arm Cortex-M42.
+- Adds Security Attribution Unit (SAU) [core peripheral](https://github.com/Open-CMSIS-Pack/vscode-cmsis-debugger?tab=readme-ov-file#core-peripherals) view.
+- Enhances NVIC and Fault Reports core peripheral views.
 - Fixes duplicate command registration with the CDT GDB Adapter extension.
 - Includes updated [pyTS v1.1.0](https://github.com/Open-CMSIS-Pack/pyTS/releases/tag/v1.1.0)
     - Adds support for Arm Cortex-M42.
