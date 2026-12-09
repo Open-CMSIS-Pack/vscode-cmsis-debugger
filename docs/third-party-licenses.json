@@ -50,10 +50,10 @@
     },
     {
         "name": "pyocd",
-        "version": "0.46.1",
+        "version": "0.47.0",
         "spdx": "Apache-2.0",
         "url": "https://github.com/pyocd/pyOCD",
-        "license": "https://github.com/pyocd/pyOCD/blob/v0.46.1/LICENSE"
+        "license": "https://github.com/pyocd/pyOCD/blob/v0.47.0/LICENSE"
     },
     {
         "name": "pyTS",
