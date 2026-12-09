@@ -13,8 +13,8 @@
 - Fixes duplicate command registration with the CDT GDB Adapter extension.
 - Includes updated [pyTS v1.1.0](https://github.com/Open-CMSIS-Pack/pyTS/releases/tag/v1.1.0)
     - Adds support for Arm Cortex-M42.
-    - Gracefully report missing elf files for symbol resolution.
-    - Mark generated `*.ctrace-run.yml` files as do not edit.
+    - Gracefully reports missing elf files for symbol resolution.
+    - Marks generated `*.ctrace-run.yml` files as do not edit.
 - Includes updated pyOCD distribution ([pyOCD v0.47.0](https://github.com/pyocd/pyOCD/releases/tag/v0.47.0))
     - Adds support for CMSIS-Pack management using [`cpackget`](https://open-cmsis-pack.github.io/cmsis-toolbox/build-tools/#cpackget-invocation), enabling target support based on the [installed target index](https://open-cmsis-pack.github.io/cmsis-toolbox/build-tools/#installed-target-index).
     - Adds support for Arm Cortex-M42.
