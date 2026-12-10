@@ -32,6 +32,7 @@
     - Improves Debug Sequence support:
         - Reliability of Python interpreter selection for `RunPythonScript` debug access function.
         - Performance of `BufferRead` and `BufferWrite` debug access functions.
+    - Fixes JTAG debug protocol selection for ST-Link (previously hardcoded to SWD).
     - Fixes debug probe lock not being released when exceptions occur during DAP access.
 - Includes [ctrace v1.0.1](https://github.com/Open-CMSIS-Pack/devtools/releases/tag/tools%2Fctrace%2F1.0.1).
 - Includes [arm-none-eabi-gdb v15.3.1](https://artifacts.tools.arm.com/arm-none-eabi-gdb/15.3.1/). See the [release notes](https://gitlab.arm.com/tooling/gnu-toolchains-for-arm/-/blob/releases/15.3.rel1/release_notes.md).
