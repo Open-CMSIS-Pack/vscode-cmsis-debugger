@@ -25,7 +25,8 @@ interface TreeRowProps {
     lockTooltip: string;
     unlockTooltip: string;
     selected: boolean;
-    onToggle: (id: string, expanded: boolean) => void;
+    onToggle: (id: string) => void;
+    onPin: (id: string, target: number) => void;
     onLock: (id: string) => void;
     onSelect: (id: string) => void;
     onTooltipEnter: (content: TooltipContent, e: React.MouseEvent) => void;
@@ -34,7 +35,7 @@ interface TreeRowProps {
 
 const INDENT_PX = 16;
 
-function TreeRowInner({ row, lockable, lockTooltip, unlockTooltip, selected, onToggle, onLock, onSelect, onTooltipEnter, onTooltipLeave }: TreeRowProps): React.ReactElement {
+function TreeRowInner({ row, lockable, lockTooltip, unlockTooltip, selected, onToggle, onPin, onLock, onSelect, onTooltipEnter, onTooltipLeave }: TreeRowProps): React.ReactElement {
     const indent = row.depth * INDENT_PX;
     const cellNameRef = useRef<HTMLTableCellElement>(null);
 
@@ -62,7 +63,7 @@ function TreeRowInner({ row, lockable, lockTooltip, unlockTooltip, selected, onT
 
     function handleToggleClick(e: React.MouseEvent) {
         e.stopPropagation();
-        onToggle(row.id, !row.expanded);
+        onToggle(row.id);
     }
 
     function handleLockClick(e: React.MouseEvent) {
@@ -70,11 +71,38 @@ function TreeRowInner({ row, lockable, lockTooltip, unlockTooltip, selected, onT
         onLock(row.id);
     }
 
+    function handlePinClick(e: React.MouseEvent) {
+        e.stopPropagation();
+        if (row.pinTarget !== undefined) {
+            onPin(row.id, row.pinTarget);
+        }
+    }
+
+    const partiallyExpanded = row.pinsOnly || row.filterExpansion === 'filtered';
+    let toggleLabel = row.expanded ? 'Collapse' : 'Expand';
+    let toggleTitle: string | undefined;
+    if (row.pinsOnly) {
+        toggleTitle = 'Pins only';
+        toggleLabel = 'Collapse pinned rows';
+    } else if (row.filterExpansion === 'filtered') {
+        toggleTitle = 'Filtered results';
+        toggleLabel = 'Show all children';
+    } else if (row.filterExpansion === 'all') {
+        toggleTitle = 'All children';
+    }
+
     const toggle = row.hasChildren
         ? (
-            <span className="toggle" onClick={handleToggleClick}>
+            <button
+                type="button"
+                className={partiallyExpanded ? 'toggle partially-expanded' : 'toggle'}
+                title={toggleTitle}
+                aria-label={toggleLabel}
+                aria-expanded={row.expanded}
+                onClick={handleToggleClick}
+            >
                 <i className={`codicon ${row.expanded ? 'codicon-chevron-down' : 'codicon-chevron-right'}`} />
-            </span>
+            </button>
         )
         : <span className="toggle-placeholder" />;
 
@@ -94,6 +122,20 @@ function TreeRowInner({ row, lockable, lockTooltip, unlockTooltip, selected, onT
             )
         : null;
 
+    const pinLabel = row.pinned ? 'Unpin' : 'Pin';
+    const pinBtn = row.pinTarget !== undefined && (
+        <button
+            type="button"
+            className="lock-btn pin-btn"
+            title={pinLabel}
+            aria-label={pinLabel}
+            aria-pressed={row.pinned ?? false}
+            onClick={handlePinClick}
+        >
+            <i className={`codicon ${row.pinned ? 'codicon-pinned' : 'codicon-pin'}`} />
+        </button>
+    );
+
     return (
         <tr
             className={rowClasses.join(' ')}
@@ -106,7 +148,7 @@ function TreeRowInner({ row, lockable, lockTooltip, unlockTooltip, selected, onT
                 {toggle}<span className="name">{row.name}</span>
             </td>
             <td className="cell-value">
-                {row.value}{lockBtn}
+                {row.value}{lockBtn}{pinBtn}
             </td>
         </tr>
     );

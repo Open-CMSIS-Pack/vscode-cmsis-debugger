@@ -19,6 +19,7 @@ import { perf } from './stats-config';
 
 export class ScvdGuiTree implements ScvdGuiInterface {
     public info?: string;
+    public isPinned?: boolean;
     private _parent: ScvdGuiTree | undefined;
     private _id: string | undefined;
     private _name: string | undefined;
@@ -26,6 +27,7 @@ export class ScvdGuiTree implements ScvdGuiInterface {
     private _lineInfo: string | undefined;
     private _children: ScvdGuiTree[] = [];
     private _isPrint = false;
+    private _sourceKey: string | undefined;
     private _idCursor: Map<string, number> = new Map<string, number>();
 
     constructor(parent: ScvdGuiTree | undefined) {
@@ -39,6 +41,7 @@ export class ScvdGuiTree implements ScvdGuiInterface {
         const perfStartTime = perf?.start() ?? 0;
         const segmentBase = idSegmentBase ?? key;
         const child = new ScvdGuiTree(this);
+        child._sourceKey = segmentBase;
         const segment = this.nextIdSegment(segmentBase);
         child.setId(this.buildChildId(segment));
         perf?.end(perfStartTime, 'guiTreeMs', 'guiTreeCalls');
@@ -96,6 +99,35 @@ export class ScvdGuiTree implements ScvdGuiInterface {
     public clear(): void {
         this._children = [];
         this._idCursor.clear();
+    }
+
+    /** Carry pins across a refresh by matching unique siblings within the same source branch. */
+    public static restorePins(previous: ScvdGuiTree[], current: ScvdGuiTree[]): void {
+        if (!previous.some(ScvdGuiTree.hasPinInBranch)) {
+            return;
+        }
+        const indexByIdentity = (nodes: ScvdGuiTree[]): Map<string, ScvdGuiTree | undefined> => {
+            const index = new Map<string, ScvdGuiTree | undefined>();
+            for (const node of nodes) {
+                const key = JSON.stringify([node._sourceKey, node.name]);
+                index.set(key, index.has(key) ? undefined : node);
+            }
+            return index;
+        };
+        const currentByIdentity = indexByIdentity(current);
+        for (const [key, previousNode] of indexByIdentity(previous)) {
+            const currentNode = currentByIdentity.get(key);
+            if (previousNode && currentNode) {
+                if (previousNode.isPinned) {
+                    currentNode.isPinned = true;
+                }
+                ScvdGuiTree.restorePins(previousNode.children, currentNode.children);
+            }
+        }
+    }
+
+    private static hasPinInBranch(node: ScvdGuiInterface): boolean {
+        return node.isPinned === true || node.getGuiChildren().some(ScvdGuiTree.hasPinInBranch);
     }
 
     public detach(): void {

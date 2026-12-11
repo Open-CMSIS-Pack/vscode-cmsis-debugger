@@ -26,6 +26,8 @@ export function treeDataProviderFactory(): jest.Mocked<ComponentViewerTreeDataPr
         onWillStopSession: jest.fn(),
         setElementExpanded: jest.fn(),
         isExpanded: jest.fn().mockReturnValue(false),
+        isPinsOnly: jest.fn().mockReturnValue(false),
+        getNode: jest.fn(),
         toggleById: jest.fn(),
         getTreeItem: jest.fn(),
         resolveTreeItem: jest.fn(),
@@ -38,6 +40,8 @@ export function treeDataProviderFactory(): jest.Mocked<ComponentViewerTreeDataPr
         clear: jest.fn(),
         refresh: jest.fn().mockImplementation(() => eventEmitter.fire()),
         setFilter: jest.fn(),
+        captureFilterState: jest.fn(() => jest.fn()),
+        setFilterQuery: jest.fn(),
         isFilterActive: false,
     };
     return provider as unknown as jest.Mocked<ComponentViewerTreeDataProvider>;
