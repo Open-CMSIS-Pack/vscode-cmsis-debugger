@@ -22,10 +22,10 @@
     },
     {
         "name": "arm-none-eabi-gdb",
-        "version": "15.3.1",
+        "version": "16.2.1",
         "spdx": "GPL-3.0-or-later",
-        "url": "https://artifacts.tools.arm.com/arm-none-eabi-gdb/15.3.1/",
-        "license": "https://gitlab.arm.com/tooling/gnu-toolchains-for-arm/-/blob/releases/15.3.rel1/EULA.txt"
+        "url": "https://artifacts.tools.arm.com/arm-none-eabi-gdb/16.2.1/",
+        "license": "https://gitlab.arm.com/tooling/gnu-toolchains-for-arm/-/blob/releases/16.2.rel1/EULA.txt"
     },
     {
         "name": "ctrace",
