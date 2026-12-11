@@ -45,6 +45,56 @@ describe('ScvdGuiTree', () => {
         expect(child.getGuiId()).toBe('file/child');
     });
 
+    it('restores a pin by source and label when rows reorder and values change', () => {
+        const root = new ScvdGuiTree(undefined);
+        const a = root.createChild('A', 'L1:Test');
+        a.setGuiName('A');
+        const b = root.createChild('B', 'L1:Test');
+        b.setGuiName('B');
+        const detail = b.createChild('Enable', 'L2:Test');
+        detail.setGuiName('Enable');
+        detail.setGuiValue('1');
+        detail.isPinned = true;
+        const previous = root.children;
+
+        root.clear();
+        const newB = root.createChild('B', 'L1:Test');
+        newB.setGuiName('B');
+        const newDetail = newB.createChild('Enable', 'L2:Test');
+        newDetail.setGuiName('Enable');
+        newDetail.setGuiValue('0');
+        const newA = root.createChild('A', 'L1:Test');
+        newA.setGuiName('A');
+        const otherDetail = newA.createChild('Enable', 'L2:Test');
+        otherDetail.setGuiName('Enable');
+
+        ScvdGuiTree.restorePins(previous, root.children);
+
+        expect(newDetail.isPinned).toBe(true);
+        expect(newDetail.getGuiId()).not.toBe(detail.getGuiId());
+        expect(otherDetail.isPinned).toBeUndefined();
+    });
+
+    it('drops pins when a replacement is ambiguous or has a different label', () => {
+        const root = new ScvdGuiTree(undefined);
+        const pinned = root.createChild('A', 'L1:Test');
+        pinned.setGuiName('A');
+        pinned.isPinned = true;
+
+        root.clear();
+        const replacement = root.createChild('B', 'L1:Test');
+        replacement.setGuiName('B');
+        ScvdGuiTree.restorePins([pinned], root.children);
+        expect(replacement.isPinned).toBeUndefined();
+
+        root.clear();
+        for (let index = 0; index < 2; index++) {
+            root.createChild('A', 'L1:Test').setGuiName('A');
+        }
+        ScvdGuiTree.restorePins([pinned], root.children);
+        expect(root.children.every(child => child.isPinned === undefined)).toBe(true);
+    });
+
     it('detaches and clears children', () => {
         const root = new ScvdGuiTree(undefined);
         root.setId('file');

@@ -26,4 +26,5 @@ export interface ScvdGuiInterface {
     hasGuiChildren(): boolean;
     isRootInstance?: boolean;
     isLocked?: boolean;
+    isPinned?: boolean;
 }

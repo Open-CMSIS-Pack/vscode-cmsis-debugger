@@ -655,11 +655,10 @@ describe('ComponentViewerTreeDataProvider', () => {
             expect(provider.isFilterActive).toBe(false);
         });
 
-        it('nodeMatchesFilter returns true for any node when no filter is active', () => {
+        it('shows all roots when no filter is active', () => {
             const node = makeGui({ getGuiName: () => 'Anything', getGuiId: () => 'n1' });
-            // Access private method to exercise the guard branch
-            const nodeMatchesFilter = (provider as unknown as { nodeMatchesFilter: (n: ScvdGuiInterface) => boolean }).nodeMatchesFilter.bind(provider);
-            expect(nodeMatchesFilter(node)).toBe(true);
+            provider.setRoots([node]);
+            expect(provider.getChildren()).toEqual([node]);
         });
 
         it('filters root nodes by name', () => {
@@ -775,7 +774,7 @@ describe('ComponentViewerTreeDataProvider', () => {
             expect(provider.getChildren(parent)).toEqual([matchChild]);
         });
 
-        it('filters children even when parent directly matches the filter', () => {
+        it('reveals every direct child when the user opens a matching row', () => {
             const matchChild = makeGui({ getGuiName: () => 'MatchChild', getGuiId: () => 'c1' });
             const otherChild = makeGui({ getGuiName: () => 'OtherChild', getGuiId: () => 'c2' });
             const parent = makeGui({
@@ -786,10 +785,11 @@ describe('ComponentViewerTreeDataProvider', () => {
             });
             provider.setRoots([parent]);
 
-            // 'Parent' directly matches the filter → but children are still filtered
             provider.setFilter('Parent');
             expect(provider.getChildren()).toEqual([parent]);
-            expect(provider.getChildren(parent)).toEqual([]);
+            expect(provider.isExpanded(parent)).toBe(false);
+            provider.toggleById('p1');
+            expect(provider.getChildren(parent)).toEqual([matchChild, otherChild]);
         });
 
         it('filters children even when ancestor matches the filter', () => {
@@ -983,7 +983,7 @@ describe('ComponentViewerTreeDataProvider', () => {
             expect(provider.getChildren(parent)).toEqual([matchLeaf]);
         });
 
-        it('shows unfiltered children when user manually expands a matched node', () => {
+        it('shows all children when the user expands a matched row without visible children', () => {
             const grandchild = makeGui({ getGuiName: () => 'GC', getGuiId: () => 'gc1' });
             const matchNode = makeGui({
                 getGuiName: () => 'MatchMe',
@@ -1007,11 +1007,13 @@ describe('ComponentViewerTreeDataProvider', () => {
             // Before manual toggle, children are filtered (GC doesn't match 'MatchMe')
             expect(provider.getChildren(matchNode)).toEqual([]);
 
-            // User collapses the node, then re-expands:
-            // getChildren is called before onDidExpandElement, so the collapse
-            // alone marks the node for unfiltered display on next getChildren call
-            provider.setElementExpanded(matchNode, false);
+            provider.setElementExpanded(matchNode, true);
+            expect(provider.isExpanded(matchNode)).toBe(true);
             expect(provider.getChildren(matchNode)).toEqual([grandchild]);
+
+            provider.setFilter('Match');
+            expect(provider.isExpanded(matchNode)).toBe(false);
+            expect(provider.getChildren(matchNode)).toEqual([]);
         });
 
         it('uses generation-tagged IDs when filter is active so VS Code treats nodes as new', () => {
@@ -1076,6 +1078,7 @@ describe('ComponentViewerTreeDataProvider', () => {
 
         it('can clear filter without restoring the pre-filter expanded state', () => {
             const child = makeGui({ getGuiName: () => 'Child', getGuiId: () => 'session1/child' });
+            const otherChild = makeGui({ getGuiName: () => 'OtherChild', getGuiId: () => 'session2/child' });
             const session1Root = makeGui({
                 getGuiName: () => 'Root',
                 getGuiId: () => 'session1/root',
@@ -1086,7 +1089,7 @@ describe('ComponentViewerTreeDataProvider', () => {
                 getGuiName: () => 'OtherRoot',
                 getGuiId: () => 'session2/root',
                 hasGuiChildren: () => true,
-                getGuiChildren: () => [makeGui({ getGuiName: () => 'OtherChild', getGuiId: () => 'session2/child' })],
+                getGuiChildren: () => [otherChild],
             });
             provider.setRoots([session1Root, session2Root]);
 
@@ -1101,7 +1104,7 @@ describe('ComponentViewerTreeDataProvider', () => {
             expect(provider.getTreeItem(session2Root).collapsibleState).toBe(vscode.TreeItemCollapsibleState.Expanded);
         });
 
-        it('collapse-then-expand cycle bypasses filter and shows all children', () => {
+        it('collapse-then-expand cycle keeps the filtered children', () => {
             // Build a tree where a parent has 3 children but only 1 matches the filter
             const matchLeaf = makeGui({ getGuiName: () => 'Enable IRQ', getGuiId: () => 'leaf1' });
             const otherLeaf1 = makeGui({ getGuiName: () => 'Status Register', getGuiId: () => 'leaf2' });
@@ -1150,10 +1153,8 @@ describe('ComponentViewerTreeDataProvider', () => {
             // After collapse, getTreeItem must NOT auto-expand the node again
             expect(provider.getTreeItem(parent).collapsibleState).toBe(vscode.TreeItemCollapsibleState.Collapsed);
 
-            // Re-expand: VS Code calls getChildren(parent) again (cache invalidated)
-            // and now gets ALL children unfiltered
-            const unfilteredChildren = provider.getChildren(parent);
-            expect(unfilteredChildren).toEqual([matchLeaf, otherLeaf1, otherLeaf2]);
+            provider.setElementExpanded(parent, true);
+            expect(provider.getChildren(parent)).toEqual([matchLeaf]);
         });
 
         it('collapse-then-expand preserves child filter state', () => {
@@ -1199,9 +1200,9 @@ describe('ComponentViewerTreeDataProvider', () => {
             // User collapses mid
             provider.setElementExpanded(mid, false);
 
-            // Re-expand mid: ALL children shown (unfiltered at this level)
+            provider.setElementExpanded(mid, true);
             const midChildren = provider.getChildren(mid);
-            expect(midChildren).toEqual([sub, collapsedSub]);
+            expect(midChildren).toEqual([sub]);
 
             // Sub keeps its filter auto-expansion (has matching descendant 'Enable Feature')
             expect(provider.getTreeItem(sub).collapsibleState).toBe(vscode.TreeItemCollapsibleState.Expanded);
@@ -1435,22 +1436,85 @@ describe('ComponentViewerTreeDataProvider', () => {
         mockFire.mockClear();
 
         // Expand by ID
-        provider.toggleById('session1/node', true);
+        provider.toggleById('session1/node');
         expect(provider.isExpanded(root)).toBe(true);
         expect(mockFire).toHaveBeenCalledTimes(1);
 
         // Collapse by ID
-        provider.toggleById('session1/node', false);
+        provider.toggleById('session1/node');
         expect(provider.isExpanded(root)).toBe(false);
         expect(mockFire).toHaveBeenCalledTimes(2);
     });
 
-    it('toggleById() is idempotent for repeated expand/collapse', () => {
-        provider.toggleById('some-id', true);
-        provider.toggleById('some-id', true); // already expanded
-        // Should not duplicate the ID
-        provider.toggleById('some-id', false);
-        const root = makeGui({ getGuiId: () => 'some-id' });
+    it('shows every direct detail of a filtered or pinned IRQ while restricting the interrupt list', () => {
+        const enable = makeGui({ getGuiId: () => 'enable', getGuiName: () => 'Enable', getGuiValue: () => '1' });
+        const priority = makeGui({ getGuiId: () => 'priority', getGuiName: () => 'Priority' });
+        const irq = makeGui({ getGuiId: () => 'irq', getGuiName: () => 'DMA IRQ', hasGuiChildren: () => true,
+            getGuiChildren: () => [enable, priority] });
+        const sibling = makeGui({ getGuiId: () => 'sibling' });
+        const vectors = makeGui({ getGuiId: () => 'vectors', hasGuiChildren: () => true, getGuiChildren: () => [irq, sibling] });
+        provider.setRoots([vectors]);
+
+        provider.setFilterQuery({ kind: 'field', label: 'Enable', value: '1' });
+        expect(provider.getChildren(vectors)).toEqual([irq]);
+        expect(provider.isExpanded(irq)).toBe(true);
+        expect(provider.getChildren(irq)).toEqual([enable, priority]);
+        provider.toggleById('irq');
+        expect(provider.isExpanded(irq)).toBe(false);
+        provider.toggleById('irq');
+        expect(provider.getChildren(irq)).toEqual([enable, priority]);
+
+        provider.setFilter(undefined);
+        provider.togglePin(irq);
+        provider.toggleById('vectors');
+        provider.toggleById('vectors');
+        expect(provider.isPinsOnly(vectors)).toBe(true);
+        provider.toggleById('irq');
+        expect(provider.isExpanded(irq)).toBe(true);
+        expect(provider.getChildren(irq)).toEqual([enable, priority]);
+        expect(provider.getChildren(vectors)).toEqual([irq]);
+    });
+
+    it('cycles through pins only and restores that state after filtering', () => {
+        const pin = makeGui({ getGuiId: () => 'pin', getGuiValue: () => 'En 0' });
+        const match = makeGui({ getGuiId: () => 'match', getGuiValue: () => 'En 1' });
+        const hidden = makeGui({ getGuiId: () => 'hidden', getGuiValue: () => 'En 0' });
+        const group = makeGui({ getGuiId: () => 'group', hasGuiChildren: () => true, getGuiChildren: () => [pin, match, hidden] });
+        const root = makeGui({ getGuiId: () => 'root', hasGuiChildren: () => true, getGuiChildren: () => [group] });
+        provider.setRoots([root]);
+        provider.togglePin(root);
+        provider.togglePin(pin);
+        expect(root.isPinned).toBeUndefined();
+        expect(pin.isPinned).toBe(true);
+
+        provider.toggleById('root');
+        expect(provider.isExpanded(root)).toBe(true);
+        provider.toggleById('root');
+        expect(provider.isPinsOnly(root)).toBe(true);
+        expect(provider.isExpanded(group)).toBe(true);
+        expect(provider.getChildren(group)).toEqual([pin]);
+        provider.toggleById('root');
         expect(provider.isExpanded(root)).toBe(false);
+        expect(pin.isPinned).toBe(true);
+        provider.toggleById('root');
+        provider.toggleById('root');
+
+        provider.setFilter('En 1');
+        expect(provider.isExpanded(root)).toBe(true);
+        expect(provider.isPinsOnly(root)).toBe(false);
+        expect(provider.getChildren(group)).toEqual([pin, match]);
+        provider.toggleById('root');
+        expect(provider.isShowingAllChildrenDuringFilter(root)).toBe(true);
+        expect(provider.getChildren(group)).toEqual([pin, match]);
+        provider.toggleById('root');
+        expect(provider.isExpanded(root)).toBe(false);
+        provider.toggleById('root');
+        expect(provider.isExpanded(root)).toBe(true);
+        expect(provider.isShowingAllChildrenDuringFilter(root)).toBe(false);
+        expect(provider.getChildren(group)).toEqual([pin, match]);
+
+        provider.setFilter(undefined);
+        expect(provider.isPinsOnly(root)).toBe(true);
+        expect(provider.getChildren(group)).toEqual([pin]);
     });
 });

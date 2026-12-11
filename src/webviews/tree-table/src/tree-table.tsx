@@ -45,6 +45,7 @@ function buildVscodeContext(row: FlatRow, copyText: string): string {
         copyRowText: rowCopyText,
         hasCopyText: Boolean(copyText),
         hasRowValue: Boolean(row.value),
+        hasRowChildren: row.hasChildren,
         isRowLockable: Boolean(row.lockEnabled),
         isRowLocked: Boolean(row.locked),
     });
@@ -165,8 +166,12 @@ export function TreeTable({ vscodeApi }: TreeTableProps): React.ReactElement {
         return () => window.removeEventListener('message', handleMessage);
     }, [resetLocalViewState]);
 
-    const handleToggle = useCallback((id: string, expanded: boolean) => {
-        vscodeApi.postMessage({ type: 'toggle', id, expanded });
+    const handleToggle = useCallback((id: string) => {
+        vscodeApi.postMessage({ type: 'toggle', id });
+    }, [vscodeApi]);
+
+    const handlePin = useCallback((id: string, target: number) => {
+        vscodeApi.postMessage({ type: 'pin', id, target });
     }, [vscodeApi]);
 
     const handleLock = useCallback((id: string) => {
@@ -342,6 +347,7 @@ export function TreeTable({ vscodeApi }: TreeTableProps): React.ReactElement {
                                         unlockTooltip={unlockTooltip}
                                         selected={selectedId === row.id}
                                         onToggle={handleToggle}
+                                        onPin={handlePin}
                                         onLock={handleLock}
                                         onSelect={handleSelect}
                                         onTooltipEnter={handleTooltipEnter}

@@ -336,6 +336,11 @@
         "category": "Component Viewer"
       },
       {
+        "command": "vscode-cmsis-debugger.componentViewer.filterSuggestions",
+        "title": "Filter Suggestions…",
+        "category": "Component Viewer"
+      },
+      {
         "command": "vscode-cmsis-debugger.componentViewer.resetViewState",
         "title": "Reset View State",
         "category": "Component Viewer"
@@ -396,6 +401,11 @@
         "command": "vscode-cmsis-debugger.corePeripherals.clearFilter",
         "title": "Clear Filter",
         "icon": "$(clear-all)",
+        "category": "Core Peripherals"
+      },
+      {
+        "command": "vscode-cmsis-debugger.corePeripherals.filterSuggestions",
+        "title": "Filter Suggestions…",
         "category": "Core Peripherals"
       },
       {
@@ -580,6 +590,10 @@
           "when": "false"
         },
         {
+          "command": "vscode-cmsis-debugger.componentViewer.filterSuggestions",
+          "when": "false"
+        },
+        {
           "command": "vscode-cmsis-debugger.componentViewer.enablePeriodicUpdate",
           "when": "inDebugMode && componentViewer.canAccessWhileRunning && !componentViewer.periodicUpdateEnabled"
         },
@@ -621,6 +635,10 @@
         },
         {
           "command": "vscode-cmsis-debugger.corePeripherals.copyRow",
+          "when": "false"
+        },
+        {
+          "command": "vscode-cmsis-debugger.corePeripherals.filterSuggestions",
           "when": "false"
         },
         {
@@ -912,6 +930,16 @@
         }
       ],
       "webview/context": [
+        {
+          "command": "vscode-cmsis-debugger.componentViewer.filterSuggestions",
+          "when": "webviewId == 'cmsis-debugger.componentViewer' && (hasRowValue || hasRowChildren)",
+          "group": "contextMenuG2@3"
+        },
+        {
+          "command": "vscode-cmsis-debugger.corePeripherals.filterSuggestions",
+          "when": "webviewId == 'cmsis-debugger.corePeripherals' && (hasRowValue || hasRowChildren)",
+          "group": "contextMenuG2@3"
+        },
         {
           "command": "vscode-cmsis-debugger.componentViewer.copy",
           "when": "webviewId == 'cmsis-debugger.componentViewer' && hasCopyText",

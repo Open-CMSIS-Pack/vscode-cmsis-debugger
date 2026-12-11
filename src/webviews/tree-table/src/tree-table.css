@@ -132,6 +132,24 @@ tr.row.selected:hover {
     user-select: none;
 }
 .toggle .codicon { font-size: 16px; }
+.toggle {
+    position: relative;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: inherit;
+    vertical-align: middle;
+}
+.toggle.partially-expanded::after {
+    content: '';
+    position: absolute;
+    bottom: 0;
+    right: 0;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: currentColor;
+}
 .toggle-placeholder { cursor: default; }
 .name { margin-left: 2px; }
 
@@ -170,6 +188,20 @@ tr.row.locked:hover .lock-btn .lock-icon-hover { display: inline !important; }
 .lock-btn .codicon {
     font-size: 14px;
     line-height: var(--row-height);
+}
+.pin-btn {
+    border: 0;
+    padding: 0;
+    color: inherit;
+    visibility: visible;
+    opacity: 0;
+    pointer-events: none;
+}
+tr.row:hover .pin-btn,
+.pin-btn:focus-visible,
+.pin-btn[aria-pressed='true'] {
+    opacity: 1;
+    pointer-events: auto;
 }
 
 /* Loading progress bar */

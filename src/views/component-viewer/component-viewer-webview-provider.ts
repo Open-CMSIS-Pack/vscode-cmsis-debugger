@@ -27,7 +27,7 @@ import type { FlatRow, HostToWebviewMessage, WebviewToHostMessage } from './tree
  *
  * The React bundle (`dist/webviews/tree-table.js`) is loaded in the webview
  * shell and receives the tree state via `postMessage` whenever data changes.
- * The webview sends back `toggle` and `lock` messages.
+ * The webview sends back row actions.
  */
 export class ComponentViewerWebviewProvider implements vscode.WebviewViewProvider {
     private _view: vscode.WebviewView | undefined;
@@ -39,13 +39,15 @@ export class ComponentViewerWebviewProvider implements vscode.WebviewViewProvide
     private _emptyMessage = '';
     private _renderScheduled = false;
     private _pendingViewStateReset = false;
+    private readonly _pinTargets = new WeakMap<ScvdGuiInterface, number>();
+    private _lastPinTarget = 0;
 
     /**
      * Callback invoked when a tree node is toggled (expanded/collapsed) in the
      * webview.  Set by the owner (ComponentViewerBase) so it can delegate to
      * the tree-data-provider's expansion tracking.
      */
-    public onToggle: ((id: string, expanded: boolean) => void) | undefined;
+    public onToggle: ((id: string) => void) | undefined;
 
     /**
      * Callback invoked when the lock/unlock button is clicked.
@@ -169,6 +171,13 @@ export class ComponentViewerWebviewProvider implements vscode.WebviewViewProvide
             return;
         }
 
+        const filter = this._dataProvider.filter;
+        const expression = filter?.kind === 'field' ? `${filter.label}: ${filter.value}` : filter?.text;
+        const description = expression === undefined ? '' : `(Filter: ${expression})`;
+        if ((this._view.description ?? '') !== description) {
+            this._view.description = description;
+        }
+
         const roots = this._dataProvider.getChildren();
         const rows = this.serializeNodes(roots, 0);
         // Show the filter-specific message only when an active filter filtered
@@ -217,6 +226,21 @@ export class ComponentViewerWebviewProvider implements vscode.WebviewViewProvide
                 lockEnabled: node.isRootInstance ?? false,
                 locked: node.isLocked ?? false,
             };
+            if (this._dataProvider.isPinsOnly(node)) {
+                row.pinsOnly = true;
+            }
+            if (expanded && this._dataProvider.isFilterActive) {
+                row.filterExpansion = this._dataProvider.isShowingAllChildrenDuringFilter(node) ? 'all' : 'filtered';
+            }
+            if (depth > 0) {
+                let target = this._pinTargets.get(node);
+                if (target === undefined) {
+                    target = ++this._lastPinTarget;
+                    this._pinTargets.set(node, target);
+                }
+                row.pinTarget = target;
+                row.pinned = node.isPinned ?? false;
+            }
             if (node.info) {
                 row.tooltipInfo = node.info;
             }
@@ -277,9 +301,15 @@ export class ComponentViewerWebviewProvider implements vscode.WebviewViewProvide
                 this.render();
                 break;
             case 'toggle':
-                componentViewerLogger.debug(`[WebviewProvider] Toggle: id=${msg.id} expanded=${msg.expanded}`);
-                this.onToggle?.(msg.id, msg.expanded);
+                this.onToggle?.(msg.id);
                 break;
+            case 'pin': {
+                const node = this._dataProvider.getNode(msg.id);
+                if (node && this._pinTargets.get(node) === msg.target && typeof msg.target === 'number') {
+                    this._dataProvider.togglePin(node);
+                }
+                break;
+            }
             case 'lock':
                 componentViewerLogger.debug(`[WebviewProvider] Lock: id=${msg.id}`);
                 this.onLock?.(msg.id);

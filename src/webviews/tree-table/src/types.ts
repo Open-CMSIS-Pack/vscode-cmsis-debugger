@@ -41,6 +41,12 @@ export interface FlatRow {
     hasChildren: boolean;
     /** Whether this node is currently expanded (children visible). */
     expanded: boolean;
+    pinsOnly?: boolean;
+    /** Child visibility for an expanded row during filtering. */
+    filterExpansion?: 'filtered' | 'all';
+    /** Identifies the current model object and enables the pin button. */
+    pinTarget?: number;
+    pinned?: boolean;
     /** Display text for the name column (first column, carries indent + toggle). */
     name: string;
     /** Display text for the value column. */
@@ -104,7 +110,12 @@ export type HostToWebviewMessage = TreeTableUpdateMessage;
 export interface ToggleMessage {
     type: 'toggle';
     id: string;
-    expanded: boolean;
+}
+
+export interface PinMessage {
+    type: 'pin';
+    id: string;
+    target: number;
 }
 
 /** Webview → extension host: user clicked the lock button on a row. */
@@ -118,4 +129,4 @@ export interface ReadyMessage {
     type: 'ready';
 }
 
-export type WebviewToHostMessage = ToggleMessage | LockMessage | ReadyMessage;
+export type WebviewToHostMessage = ToggleMessage | LockMessage | PinMessage | ReadyMessage;
