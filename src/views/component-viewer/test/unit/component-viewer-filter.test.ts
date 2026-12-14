@@ -19,7 +19,7 @@ import { getFilterSuggestions, matchesFilter } from '../../component-viewer-filt
 import { ScvdGuiTree } from '../../scvd-gui-tree';
 
 function addRow(parent: ScvdGuiTree, label: string, value: string): ScvdGuiTree {
-    const row = parent.createChild(label);
+    const row = parent.createChild();
     row.setGuiName(label);
     row.setGuiValue(value);
     return row;

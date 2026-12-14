@@ -26,10 +26,6 @@ import { TestNode, createExecutionContext } from '../helpers/statement-engine-he
 class TestStatement extends StatementBase {
     public executed = false;
 
-    public createGuiChild(guiTree: ScvdGuiTree, guiName?: string): ScvdGuiTree {
-        return this.getOrCreateGuiChild(guiTree, guiName);
-    }
-
     protected override async onExecute(): Promise<void> {
         this.executed = true;
     }
@@ -81,31 +77,6 @@ describe('StatementBase', () => {
 
         expect(result).toBeUndefined();
         expect(stmt.children).toHaveLength(0);
-    });
-
-    it('creates GUI children with fallback names', () => {
-        const node = new TestNode(undefined);
-        node.lineNo = '3';
-        const stmt = new TestStatement(node, undefined);
-        const guiTree = new ScvdGuiTree(undefined);
-
-        const child = stmt.createGuiChild(guiTree, undefined);
-
-        expect(guiTree.children).toContain(child);
-        expect(child.getGuiId()).toBe('L3:TestStatement');
-    });
-
-    it('falls back to UnknownItem when constructor name is missing', () => {
-        const node = new TestNode(undefined);
-        Object.defineProperty(node, 'constructor', { value: undefined });
-        node.lineNo = '5';
-        const stmt = new TestStatement(node, undefined);
-        const guiTree = new ScvdGuiTree(undefined);
-
-        const child = stmt.createGuiChild(guiTree, undefined);
-
-        expect(child.getGuiId()).toBe('L5:TestStatement');
-        expect(child.getGuiEntry().name).toBeUndefined();
     });
 
     it('executes statements when condition passes', async () => {

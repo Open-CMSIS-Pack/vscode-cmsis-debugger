@@ -4,7 +4,9 @@ A DMA interrupt may report `En 1` only during a transfer. In **Component Viewer*
 
 ## Build a filter from a row
 
-Right-click an IRQ and choose **Filter Suggestions…**. The picker shows two alphabetically sorted groups in order. **Selected Row Values** contains entries from the clicked row itself, such as `Act 0` and `En 1`. **Children** contains suggestions from its children, including exact fields such as `Enable = 1`, even when the IRQ is collapsed. Repeated suggestions appear once. The preview keeps all selected-row values and shows up to 15 distinct child suggestions. For larger branches, choose **Search all child suggestions…** to find values from any child, including later IRQs.
+Right-click an IRQ and choose **Filter Suggestions…**. The picker lists **Selected Row Values** first, with entries such as `Act 0` and `En 1` from the clicked row. **Children** follows with suggestions such as `Enable = 1`, even when the IRQ is collapsed. Each group is sorted alphabetically. Empty groups are omitted and repeated suggestions appear once. The preview keeps all selected-row values and shows up to 15 distinct child suggestions. For larger branches, choose **Search all child suggestions…** to find values from any child, including later IRQs.
+
+The tree keeps updating while the context menu or picker is open. If you right-click `DMA` at `En 1` and it changes to `En 0`, both the preview and the full picker still offer `En 1` from the moment you clicked. Selecting a suggestion opens the editor. Confirming the edit applies the filter to the live tree.
 
 ![Filter Suggestions on the Non-maskable Interrupt row](context-menu.png)
 ![NMI suggestions grouped by selected row values and children](filter-suggestions.png)
@@ -29,7 +31,9 @@ The expanded view shows the current expression beside its title in secondary tex
 
 ## Inspect pinned and filtered IRQs
 
-Pin any non-root row for the current debug session. In the screenshot, **Hard Fault** is pinned, **DMA_STR0** is selected, and the dot on **Vector Handlers** marks a partially visible list.
+Pin any non-root row. Pins and expanded branches follow the same label path across refreshes, even if differently named siblings change order. If two siblings are both named `DMA`, their order in the source distinguishes them.
+
+In the screenshot, **Hard Fault** is pinned, **DMA_STR0** is selected, and the dot on **Vector Handlers** marks a partially visible list.
 
 ![Core Peripherals with Hard Fault pinned, DMA_STR0 selected and Vector Handlers filtered](../tree-filter-state.png)
 
@@ -41,4 +45,10 @@ Pin any non-root row for the current debug session. In the screenshot, **Hard Fa
 
 **Open all** shows every immediate child of that branch. Opening a matching or pinned IRQ shows all its fields, including `Index` and `Priority`, while sibling IRQs stay filtered. This also applies when `Enable = 1` matches a child field or **Pins only** leads to the IRQ.
 
+With pins cleared, the exact filter `DMA = En 1` shows only `DMA` even when `Timer` also reports `En 1`. **Expand All** opens branches within the current filter. **Clear Filter** restores the branches that were open before filtering.
+
 The screenshots illustrate the interaction before the final field titles, toggle tooltips and filter caption were added.
+
+## Switch or restart debug sessions
+
+Switching back to an open debug session restores the view you left. Starting a new session for the same CMSIS target and processor restores the saved filter, pins, branch states, periodic-update setting, selection, column width and scroll position. **Component Viewer** and **Core Peripherals** each have their own settings in the project's `.cmsis/<solution>+<target-type>/component-view-state.json`. [GUI state per CMSIS target](../Implementation_1414.md#gui-state-per-cmsis-target)

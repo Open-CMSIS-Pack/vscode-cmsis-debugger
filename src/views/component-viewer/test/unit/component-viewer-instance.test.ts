@@ -56,6 +56,7 @@ jest.mock('../../statement-engine/statement-engine', () => ({
 
 jest.mock('../../scvd-gui-tree', () => ({
     ScvdGuiTree: jest.fn(),
+    ScvdRowIdentity: jest.fn(() => ({ assign: jest.fn() })),
 }));
 
 describe('ComponentViewerInstance', () => {
@@ -111,12 +112,10 @@ describe('ComponentViewerInstance', () => {
             executeAll,
         }));
 
-        const clear = jest.fn();
         const setId = jest.fn();
         const setGuiName = jest.fn();
         (ScvdGuiTree as unknown as jest.Mock).mockImplementation(() => ({
             children: ['child'],
-            clear,
             setId,
             setGuiName,
         }));
@@ -130,28 +129,24 @@ describe('ComponentViewerInstance', () => {
         expect(resolve).toHaveBeenCalled();
         expect(calculateTypedefs).toHaveBeenCalled();
         expect(initialize).toHaveBeenCalled();
+        expect(instance.getGuiTree()).toEqual([]);
+        await instance.update();
         expect(setId).toHaveBeenCalled();
         expect(setGuiName).toHaveBeenCalledWith('component-viewer-root');
         expect(instance.getGuiTree()).toEqual(['child']);
 
-        await instance.update();
-        expect(clear).toHaveBeenCalled();
         expect(executeAll).toHaveBeenCalledWith(expect.any(Object));
-
-        const guiTree = {} as ScvdGuiTree;
-        await instance.executeStatements(guiTree);
-        expect(executeAll).toHaveBeenCalledWith(guiTree);
 
         consoleLog.mockRestore();
         consoleError.mockRestore();
     });
 
-    it('skips update and executeStatements when dependencies are missing', async () => {
+    it('skips updates until a model has been loaded', async () => {
         const consoleLog = jest.spyOn(console, 'log').mockImplementation(() => {});
 
         expect(instance.getGuiTree()).toBeUndefined();
         await instance.update();
-        await instance.executeStatements({} as ScvdGuiTree);
+        expect(instance.getGuiTree()).toBeUndefined();
 
         consoleLog.mockRestore();
     });
@@ -167,60 +162,6 @@ describe('ComponentViewerInstance', () => {
         await instance.readModel(URI.file('/tmp/invalid.scvd'), debugSession, debugTracker);
 
         expect(consoleError).toHaveBeenCalled();
-        consoleError.mockRestore();
-    });
-
-    it('handles model construction failures', async () => {
-        const readFileMock = vscode.workspace.fs.readFile as jest.Mock;
-        const parseStringMock = parseStringPromise as jest.Mock;
-        const consoleError = jest.spyOn(componentViewerLogger, 'error').mockImplementation(() => {});
-
-        readFileMock.mockResolvedValue(Buffer.from('<root/>'));
-        parseStringMock.mockResolvedValue({ root: {} });
-        (ScvdComponentViewer as unknown as jest.Mock).mockImplementation(() => ({
-            readXml: jest.fn(),
-            setExecutionContextAll: jest.fn(),
-            configureAll: jest.fn(),
-            validateAll: jest.fn(),
-            calculateTypedefs: jest.fn(),
-        }));
-
-        const modelGetter = jest
-            .spyOn(instance as unknown as { model: ScvdComponentViewer | undefined }, 'model', 'get')
-            .mockReturnValue(undefined);
-
-        await instance.readModel(URI.file('/tmp/model.scvd'), debugSession, debugTracker);
-
-        expect(consoleError).toHaveBeenCalledWith('Failed to create SCVD model');
-
-        modelGetter.mockRestore();
-        consoleError.mockRestore();
-    });
-
-    it('handles missing execution context', async () => {
-        const readFileMock = vscode.workspace.fs.readFile as jest.Mock;
-        const parseStringMock = parseStringPromise as jest.Mock;
-        const consoleError = jest.spyOn(componentViewerLogger, 'error').mockImplementation(() => {});
-
-        readFileMock.mockResolvedValue(Buffer.from('<root/>'));
-        parseStringMock.mockResolvedValue({ root: {} });
-
-        (ScvdComponentViewer as unknown as jest.Mock).mockImplementation(() => ({
-            readXml: jest.fn(),
-            setExecutionContextAll: jest.fn(),
-            configureAll: jest.fn(),
-            validateAll: jest.fn(),
-            calculateTypedefs: jest.fn(),
-        }));
-
-        (ScvdEvalContext as unknown as jest.Mock).mockImplementation(() => ({
-            init: jest.fn(),
-            getExecutionContext: jest.fn().mockReturnValue(undefined),
-        }));
-
-        await instance.readModel(URI.file('/tmp/no-exec.scvd'), debugSession, debugTracker);
-
-        expect(consoleError).toHaveBeenCalledWith('Failed to get execution context from SCVD EvalContext');
         consoleError.mockRestore();
     });
 

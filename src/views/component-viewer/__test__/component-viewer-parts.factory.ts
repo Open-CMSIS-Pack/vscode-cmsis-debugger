@@ -17,32 +17,28 @@
 
 import * as vscode from 'vscode';
 import { ComponentViewerTreeDataProvider } from '../component-viewer-tree-view';
-import type { ScvdGuiInterface } from '../model/scvd-gui-interface';
 
 export function treeDataProviderFactory(): jest.Mocked<ComponentViewerTreeDataProvider> {
-    const eventEmitter = new vscode.EventEmitter<ScvdGuiInterface | void>();
+    const eventEmitter = new vscode.EventEmitter<void>();
     const provider: Partial<jest.Mocked<ComponentViewerTreeDataProvider>> = {
-        onDidChangeTreeData: jest.fn().mockReturnValue(eventEmitter.event),
+        onDidChangeTreeData: jest.fn(eventEmitter.event),
         onWillStopSession: jest.fn(),
-        setElementExpanded: jest.fn(),
         isExpanded: jest.fn().mockReturnValue(false),
         isPinsOnly: jest.fn().mockReturnValue(false),
         getNode: jest.fn(),
         toggleById: jest.fn(),
-        getTreeItem: jest.fn(),
-        resolveTreeItem: jest.fn(),
         getChildren: jest.fn(),
-        getParent: jest.fn(),
-        getAllCollapsibleElements: jest.fn().mockReturnValue([]),
         expandAllElements: jest.fn(),
         collapseAllElements: jest.fn(),
         setRoots: jest.fn(),
         clear: jest.fn(),
         refresh: jest.fn().mockImplementation(() => eventEmitter.fire()),
         setFilter: jest.fn(),
+        restoreState: jest.fn(),
+        branchState: jest.fn(() => ({ expanded: [], pinsOnly: [], closed: [], showAll: [], suppressAutoExpand: false })),
+        pinnedKeys: jest.fn(() => []),
         captureFilterState: jest.fn(() => jest.fn()),
-        setFilterQuery: jest.fn(),
         isFilterActive: false,
     };
     return provider as unknown as jest.Mocked<ComponentViewerTreeDataProvider>;
-};
+}

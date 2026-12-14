@@ -49,7 +49,7 @@ async function renderFaultReports(bfsr: number, sfsr: number, afsr: number) {
     registers.writeUInt32LE(sfsr, 0xE4);
 
     const tree = await renderPeripheral('Fault_Reports.scvd', 0xE000ED00, registers);
-    return tree?.find(node => node.name === 'Fault Reports')?.children;
+    return tree?.find(node => node.getGuiName() === 'Fault Reports')?.children;
 }
 
 describe('Fault Reports', () => {
@@ -58,14 +58,14 @@ describe('Fault Reports', () => {
         { bfsr: 0, sfsr: 0x20, busBit: '0', secureBit: '1' },
     ])('shows independent LSPERR values for BFSR=$bfsr and SFSR=$sfsr', async ({ bfsr, sfsr, busBit, secureBit }) => {
         const groups = await renderFaultReports(bfsr, sfsr, 0);
-        const bus = groups?.find(node => node.name === 'Bus Faults');
-        const secure = groups?.find(node => node.name === 'Secure Faults');
-        expect(bus?.value?.trim()).toBe(bfsr ? 'LSPERR' : '');
-        expect(secure?.value?.trim()).toBe(sfsr ? 'LSPERR' : '');
-        const busStatus = bus?.children.find(node => node.name === 'Status (BFSR)');
-        const secureStatus = secure?.children.find(node => node.name === 'Status (SFSR)');
-        expect(busStatus?.children.find(node => node.name === 'LSPERR')?.value).toBe(busBit);
-        expect(secureStatus?.children.find(node => node.name === 'LSPERR')?.value).toBe(secureBit);
+        const bus = groups?.find(node => node.getGuiName() === 'Bus Faults');
+        const secure = groups?.find(node => node.getGuiName() === 'Secure Faults');
+        expect(bus?.getGuiValue()?.trim()).toBe(bfsr ? 'LSPERR' : '');
+        expect(secure?.getGuiValue()?.trim()).toBe(sfsr ? 'LSPERR' : '');
+        const busStatus = bus?.children.find(node => node.getGuiName() === 'Status (BFSR)');
+        const secureStatus = secure?.children.find(node => node.getGuiName() === 'Status (SFSR)');
+        expect(busStatus?.children.find(node => node.getGuiName() === 'LSPERR')?.getGuiValue()).toBe(busBit);
+        expect(secureStatus?.children.find(node => node.getGuiName() === 'LSPERR')?.getGuiValue()).toBe(secureBit);
     });
 
     it.each([
@@ -73,9 +73,9 @@ describe('Fault Reports', () => {
         { afsr: 0xABCD1234, summary: '0xABCD1234' },
     ])('summarizes AFSR=$afsr and keeps the status row visible', async ({ afsr, summary }) => {
         const groups = await renderFaultReports(0, 0, afsr);
-        const auxiliary = groups?.find(node => node.name === 'Auxiliary Faults');
-        expect(auxiliary?.value).toBe(summary);
-        expect(auxiliary?.children.find(node => node.name === 'Status (AFSR)')?.value)
+        const auxiliary = groups?.find(node => node.getGuiName() === 'Auxiliary Faults');
+        expect(auxiliary?.getGuiValue()).toBe(summary);
+        expect(auxiliary?.children.find(node => node.getGuiName() === 'Status (AFSR)')?.getGuiValue())
             .toBe(afsr ? summary : '0x00000000');
     });
 });
@@ -91,8 +91,8 @@ describe('NVIC vector handlers', () => {
         registers.writeUInt8(255, 0x401); // IPR byte for IRQ 1
 
         const tree = await renderPeripheral('Nested_Vectored_Interrupt_Controller.scvd', 0xE000E000, registers);
-        const nvic = tree?.find(node => node.name === 'Nested Vectored Interrupt Controller');
-        const handlers = nvic?.children.find(node => node.name === 'Vector Handlers')?.children;
+        const nvic = tree?.find(node => node.getGuiName() === 'Nested Vectored Interrupt Controller');
+        const handlers = nvic?.children.find(node => node.getGuiName() === 'Vector Handlers')?.children;
         const cases = [
             { name: 'Non-maskable Interrupt (NMI)', status: 'En 1, Pend 0, Act 0', priority: -2 },
             { name: 'Hard Fault (HARDFAULT)', status: 'En 1, Pend 0, Act 0', priority: -1 },
@@ -101,9 +101,9 @@ describe('NVIC vector handlers', () => {
             { name: 'IRQ_1', status: 'En 1, Pend 0, Act 1', priority: 255 },
         ];
         for (const { name, status, priority } of cases) {
-            const row = handlers?.find(node => node.name === name);
-            expect(row).toMatchObject({ name, value: `${status}, Prio ${priority}` });
-            expect(row?.children.find(node => node.name === 'Priority')?.value).toBe(String(priority));
+            const row = handlers?.find(node => node.getGuiName() === name);
+            expect(row?.getGuiValue()).toBe(`${status}, Prio ${priority}`);
+            expect(row?.children.find(node => node.getGuiName() === 'Priority')?.getGuiValue()).toBe(String(priority));
         }
     });
 });

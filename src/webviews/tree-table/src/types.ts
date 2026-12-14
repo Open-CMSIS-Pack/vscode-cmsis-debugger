@@ -18,10 +18,6 @@
 /**
  * Shared protocol types for tree-table webview ↔ extension host communication.
  *
- * This is the **single source of truth** — both the webview bundle and the
- * extension host import from here (the extension host via a tsconfig path or
- * a re-export wrapper).
- *
  * The types are pure interfaces with no runtime code and no DOM/Node
  * dependencies, so they can be compiled under either environment.
  */
@@ -35,6 +31,7 @@
 export interface FlatRow {
     /** Unique row identifier (stable across updates). */
     id: string;
+    stateKey?: string;
     /** Nesting depth (0 = root). */
     depth: number;
     /** Whether this node has children (controls the toggle icon). */
@@ -91,8 +88,18 @@ export interface TooltipContent {
     truncated: boolean;
 }
 
-/** Extension host → webview: replace entire table contents. */
+/** Layout and selection persisted for a viewer. */
+export interface TableLayout {
+    selected?: string | null;
+    scrollTop?: number;
+    columnWidth?: string;
+}
+
 export interface TreeTableUpdateMessage {
+    revision: number;
+    session?: string;
+    layout?: TableLayout;
+    removedSelection?: string;
     type: 'update';
     rows: FlatRow[];
     loading: boolean;
@@ -129,4 +136,7 @@ export interface ReadyMessage {
     type: 'ready';
 }
 
-export type WebviewToHostMessage = ToggleMessage | LockMessage | PinMessage | ReadyMessage;
+export type WebviewToHostMessage = ToggleMessage | LockMessage | PinMessage | ReadyMessage
+    | { type: 'context'; revision: number; invocation: string; id: string }
+    | { type: 'rendered'; revision: number }
+    | { type: 'layout'; session: string; at: number; layout: TableLayout };

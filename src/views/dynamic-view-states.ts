@@ -34,23 +34,18 @@ interface ComponentViewerState {
 /* eslint-disable security/detect-object-injection */
 // User settings are read for completeness, but are not expected in normal use.
 // If User state exists, it acts as a default and Workspace state overrides it.
-function readDynamicViewState<T extends keyof ViewStateEntry>(configStateKey: string, dynamicView: T, mode: 'global' | 'merged' = 'merged'): ViewStateEntry[T] | undefined {
+type BooleanView = 'cpuStatesEnabled' | 'liveWatchPeriodicUpdateEnabled';
+
+function readBooleanViewState(configStateKey: string, dynamicView: BooleanView, globalOnly = false): boolean | undefined {
     const inspection = vscode.workspace.getConfiguration().inspect<ViewStateByConfigKey>(SETTINGS_KEY);
     const globalEntry = inspection?.globalValue?.[configStateKey];
     const workspaceEntry = inspection?.workspaceValue?.[configStateKey];
-    const globalViewState = globalEntry?.[dynamicView] as ViewStateEntry[T] | undefined;
-    const workspaceViewState = workspaceEntry?.[dynamicView] as ViewStateEntry[T] | undefined;
-
-    if (mode === 'global') return globalViewState;
-    // User state provides defaults; Workspace state overrides only the properties it defines.
-    if (typeof globalViewState === 'object' && globalViewState !== null && typeof workspaceViewState === 'object' && workspaceViewState !== null) {
-        return { ...globalViewState, ...workspaceViewState } as ViewStateEntry[T];
-    }
-    return workspaceViewState ?? globalViewState;
+    const global = globalEntry?.[dynamicView];
+    return globalOnly ? global : workspaceEntry?.[dynamicView] ?? global;
 }
 
 // Writes view state only to Workspace settings.
-async function writeWorkspaceDynamicViewState<T extends keyof ViewStateEntry>(configStateKey: string, dynamicView: T, state: ViewStateEntry[T] | undefined): Promise<void> {
+async function writeWorkspaceDynamicViewState(configStateKey: string, dynamicView: BooleanView, state: boolean | undefined): Promise<void> {
     const inspection = vscode.workspace.getConfiguration().inspect<ViewStateByConfigKey>(SETTINGS_KEY);
     const entriesToStore: ViewStateByConfigKey = { ...(inspection?.workspaceValue ?? {}) };
     const entryToStore: Partial<ViewStateEntry> = { ...(entriesToStore[configStateKey] ?? {}) };
@@ -73,11 +68,12 @@ async function writeWorkspaceDynamicViewState<T extends keyof ViewStateEntry>(co
 
 // Clears one view only, leaving the other view states untouched.
 // The state is cleared from either Workspace or User settings.
-async function clearDynamicViewState<T extends keyof ViewStateEntry>(dynamicView: T, target: vscode.ConfigurationTarget): Promise<void> {
-    const inspection = vscode.workspace.getConfiguration().inspect<ViewStateByConfigKey>(SETTINGS_KEY);
-    const storedEntries = target === vscode.ConfigurationTarget.Global
-        ? inspection?.globalValue
-        : inspection?.workspaceValue;
+async function clearDynamicViewState<T extends keyof ViewStateEntry>(dynamicView: T, target: vscode.ConfigurationTarget, folder?: vscode.Uri): Promise<void> {
+    const configuration = vscode.workspace.getConfiguration(undefined, folder);
+    const inspection = configuration.inspect<ViewStateByConfigKey>(SETTINGS_KEY);
+    const storedEntries = target === vscode.ConfigurationTarget.Global ? inspection?.globalValue
+        : target === vscode.ConfigurationTarget.WorkspaceFolder ? inspection?.workspaceFolderValue : inspection?.workspaceValue;
+    if (target === vscode.ConfigurationTarget.WorkspaceFolder && !storedEntries) return;
     const entriesToStore: ViewStateByConfigKey = { ...(storedEntries ?? {}) };
     for (const configStateKey of Object.keys(entriesToStore)) {
         const entryToStore: Partial<ViewStateEntry> = { ...(entriesToStore[configStateKey] ?? {}) };
@@ -92,7 +88,7 @@ async function clearDynamicViewState<T extends keyof ViewStateEntry>(dynamicView
     }
     // VS Code removes the entire setting when the updated value is undefined.
     const valueToStore = Object.keys(entriesToStore).length === 0 ? undefined : entriesToStore;
-    await vscode.workspace.getConfiguration().update(SETTINGS_KEY, valueToStore, target);
+    await configuration.update(SETTINGS_KEY, valueToStore, target);
 }
 /* eslint-enable security/detect-object-injection */
 
@@ -101,6 +97,12 @@ export async function clearAllViewState(): Promise<void> {
     await Promise.all([
         vscode.workspace.getConfiguration().update(SETTINGS_KEY, undefined, vscode.ConfigurationTarget.Workspace),
         vscode.workspace.getConfiguration().update(SETTINGS_KEY, undefined, vscode.ConfigurationTarget.Global),
+        ...(vscode.workspace.workspaceFolders ?? []).map(async folder => {
+            const config = vscode.workspace.getConfiguration(undefined, folder.uri);
+            if (config.inspect(SETTINGS_KEY)?.workspaceFolderValue !== undefined) {
+                await config.update(SETTINGS_KEY, undefined, vscode.ConfigurationTarget.WorkspaceFolder);
+            }
+        }),
     ]);
 }
 
@@ -108,26 +110,16 @@ export async function clearAllViewState(): Promise<void> {
 // Component Viewer and Core Peripherals
 // -------------------------------------------------------------------------------------------------
 
-export function readComponentViewerState(viewId: string, configStateKey: string): ComponentViewerState | undefined {
-    if (viewId !== 'componentViewer' && viewId !== 'corePeripherals') {
-        return undefined;
-    }
-    return readDynamicViewState(configStateKey, viewId, 'merged');
-}
-
-export async function writeComponentViewerState(viewId: string, configStateKey: string, refreshTimerEnabled: boolean, filterPattern: string | undefined): Promise<void> {
-    if (viewId !== 'componentViewer' && viewId !== 'corePeripherals') {
-        return;
-    }
-    const userState = readDynamicViewState(configStateKey, viewId, 'global');
-    // If 'User' settings disable periodicUpdateEnabled but this 'Workspace' enables it,
-    // write true explicitly so the 'User' value does not bleed through.
-    const needsExplicitPeriodicUpdate = refreshTimerEnabled && userState?.periodicUpdateEnabled === false;
-    const state: ComponentViewerState = {
-        ...(!refreshTimerEnabled || needsExplicitPeriodicUpdate ? { periodicUpdateEnabled: refreshTimerEnabled } : {}),
-        ...(filterPattern !== undefined ? { filterPattern } : {}),
-    };
-    await writeWorkspaceDynamicViewState(configStateKey, viewId, Object.keys(state).length === 0 ? undefined : state);
+/** Seed the project file only from settings owned by this workspace or folder. */
+export function readProjectViewerState(viewer: string, key: string, folder?: vscode.Uri): ComponentViewerState | undefined {
+    if (viewer !== 'componentViewer' && viewer !== 'corePeripherals') return undefined;
+    const inspection = vscode.workspace.getConfiguration(undefined, folder).inspect<ViewStateByConfigKey>(SETTINGS_KEY);
+    // The configuration key and the validated viewer name are literal dictionary keys.
+    /* eslint-disable security/detect-object-injection */
+    const workspace = inspection?.workspaceValue?.[key]?.[viewer];
+    const local = inspection?.workspaceFolderValue?.[key]?.[viewer];
+    /* eslint-enable security/detect-object-injection */
+    return local ? { ...workspace, ...local } : workspace;
 }
 
 export async function clearComponentViewerState(viewId: string): Promise<void> {
@@ -136,7 +128,8 @@ export async function clearComponentViewerState(viewId: string): Promise<void> {
     }
     await Promise.all([
         clearDynamicViewState(viewId, vscode.ConfigurationTarget.Workspace),
-        clearDynamicViewState(viewId, vscode.ConfigurationTarget.Global),
+        ...(vscode.workspace.workspaceFolders ?? []).map(folder =>
+            clearDynamicViewState(viewId, vscode.ConfigurationTarget.WorkspaceFolder, folder.uri)),
     ]);
 }
 
@@ -145,11 +138,11 @@ export async function clearComponentViewerState(viewId: string): Promise<void> {
 // -------------------------------------------------------------------------------------------------
 
 export function readCpuStates(configStateKey: string): boolean | undefined {
-    return readDynamicViewState(configStateKey, 'cpuStatesEnabled', 'merged');
+    return readBooleanViewState(configStateKey, 'cpuStatesEnabled');
 }
 
 export async function writeCpuStates(configStateKey: string, enabled: boolean): Promise<void> {
-    const userState = readDynamicViewState(configStateKey, 'cpuStatesEnabled', 'global');
+    const userState = readBooleanViewState(configStateKey, 'cpuStatesEnabled', true);
     // If 'User' settings disable cpuStatesEnabled but this 'Workspace' enables it,
     // write true explicitly so the 'User' value does not bleed through.
     const stateToStore = enabled ? userState === false ? true : undefined : false;
@@ -161,11 +154,11 @@ export async function writeCpuStates(configStateKey: string, enabled: boolean): 
 // -------------------------------------------------------------------------------------------------
 
 export function readLiveWatchState(configStateKey: string): boolean | undefined {
-    return readDynamicViewState(configStateKey, 'liveWatchPeriodicUpdateEnabled', 'merged');
+    return readBooleanViewState(configStateKey, 'liveWatchPeriodicUpdateEnabled');
 }
 
 export async function writeLiveWatchState(configStateKey: string, periodicUpdateEnabled: boolean): Promise<void> {
-    const userState = readDynamicViewState(configStateKey, 'liveWatchPeriodicUpdateEnabled', 'global');
+    const userState = readBooleanViewState(configStateKey, 'liveWatchPeriodicUpdateEnabled', true);
     // If 'User' settings disable liveWatchPeriodicUpdateEnabled but this 'Workspace' enables it,
     // write true explicitly so the 'User' value does not bleed through.
     const stateToStore = periodicUpdateEnabled ? userState === false ? true : undefined : false;

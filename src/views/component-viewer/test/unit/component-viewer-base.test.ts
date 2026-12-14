@@ -19,6 +19,9 @@
  * Unit test for ComponentViewerBase class.
  */
 
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { DebugProtocol } from '@vscode/debugprotocol';
 import type { GDBTargetDebugTracker } from '../../../../debug-session';
@@ -31,7 +34,10 @@ import { ComponentViewerBase } from '../../component-viewer-base';
 import { ComponentViewerTreeDataProvider } from '../../component-viewer-tree-view';
 import type { ScvdGuiInterface } from '../../model/scvd-gui-interface';
 import { debugSessionFactory, trackerFactory, OnRefreshCallback, Session, TrackerCallbacks } from '../../../../debug-session/__test__/debug-session.factory';
-import { clearComponentViewerState, readComponentViewerState, writeComponentViewerState } from '../../../dynamic-view-states';
+import * as stateTargets from '../../component-view-state-target';
+import { readViewState } from '../../component-view-state-store';
+import { ComponentViewerWebviewProvider } from '../../component-viewer-webview-provider';
+import { clearComponentViewerState, readProjectViewerState } from '../../../dynamic-view-states';
 
 
 const instanceFactory = jest.fn(() => ({
@@ -65,8 +71,7 @@ jest.mock('../../../../logger', () => ({
 
 jest.mock('../../../dynamic-view-states', () => ({
     clearComponentViewerState: jest.fn().mockResolvedValue(undefined),
-    readComponentViewerState: jest.fn(),
-    writeComponentViewerState: jest.fn().mockResolvedValue(undefined),
+    readProjectViewerState: jest.fn(),
 }));
 
 function asMockedFunction<Args extends unknown[], Return>(
@@ -84,6 +89,10 @@ class TestClassScvdCollector implements ScvdCollector {
 }
 
 class TestClass extends ComponentViewerBase {
+    public lockRow(id: string): void {
+        this.handleLockInstanceById(id);
+    }
+
     public constructor(
         context: vscode.ExtensionContext,
         componentViewerTreeDataProvider: ComponentViewerTreeDataProvider,
@@ -150,7 +159,7 @@ describe('ComponentViewerBase', () => {
         provider = treeDataProviderFactory();
         tracker = trackerFactory();
         controller = createController(context, provider);
-        asMockedFunction(readComponentViewerState).mockReturnValue(undefined);
+        asMockedFunction(readProjectViewerState).mockReturnValue(undefined);
         // Extend registered commands for test class.
         const defaultMockedCommands = await vscode.commands.getCommands();
         asMockedFunction(vscode.commands.getCommands).mockResolvedValue([
@@ -165,13 +174,10 @@ describe('ComponentViewerBase', () => {
     const makeGuiNode = (id: string, children: ScvdGuiInterface[] = []): ScvdGuiInterface => ({
         isLocked: false,
         isRootInstance: false,
-        getGuiEntry: () => ({ name: id, value: undefined }),
         getGuiChildren: () => children,
         getGuiName: () => id,
         getGuiValue: () => undefined,
         getGuiId: () => id,
-        getGuiConditionResult: () => true,
-        getGuiLineInfo: () => undefined,
         hasGuiChildren: () => children.length > 0,
     });
 
@@ -559,20 +565,23 @@ describe('ComponentViewerBase', () => {
         expect(rootLocked.isRootInstance).toBe(true);
     });
 
-    it('toggles lock state for a node in an instance tree', () => {
-        const root = makeGuiNode('root', [makeGuiNode('child')]);
+    it('updates the lock-bearing last output of a multi-output instance', () => {
+        const first = makeGuiNode('s1/file/L1:StatementOut');
+        const root = makeGuiNode('s1/file/L2:StatementOut', [makeGuiNode('child')]);
         const inst = instanceFactory();
-        inst.getGuiTree = jest.fn<ScvdGuiInterface[] | undefined, []>(() => [root]);
+        inst.getGuiTree = jest.fn<ScvdGuiInterface[] | undefined, []>(() => [first, root]);
 
         (controller as unknown as { _instances: unknown[] })._instances = [{ componentViewerInstance: inst, lockState: false, sessionId: 's1', dirtyWhileLocked: false }];
 
-        const handleLockInstance = (controller as unknown as { handleLockInstance: (node: ScvdGuiInterface) => void }).handleLockInstance.bind(controller);
-        handleLockInstance(root);
+        inst.getInstanceKey.mockReturnValue('s1/file');
+        const toggle = () => controller.lockRow(root.getGuiId()!);
+        toggle();
         expect((controller as unknown as { _instances: Array<{ lockState: boolean }> })._instances[0].lockState).toBe(true);
         expect(root.isLocked).toBe(true);
+        expect(first.isLocked).toBe(false);
         expect(provider?.refresh).toHaveBeenCalled();
 
-        handleLockInstance(root);
+        toggle();
         expect((controller as unknown as { _instances: Array<{ lockState: boolean }> })._instances[0].lockState).toBe(false);
         expect(root.isLocked).toBe(false);
     });
@@ -631,8 +640,9 @@ describe('ComponentViewerBase', () => {
             .spyOn(controller as unknown as { schedulePendingUpdate: (reason: UpdateReason) => void }, 'schedulePendingUpdate')
             .mockImplementation(() => undefined);
 
-        const handleLockInstance = (controller as unknown as { handleLockInstance: (node: ScvdGuiInterface) => void }).handleLockInstance.bind(controller);
-        handleLockInstance(root);
+        inst.getInstanceKey.mockReturnValue('root');
+        const toggle = () => controller.lockRow('root/out');
+        toggle();
 
         expect(scheduleSpy).toHaveBeenCalledWith('unlockingInstance');
         expect((controller as unknown as { _instances: Array<{ dirtyWhileLocked: boolean }> })._instances[0].dirtyWhileLocked).toBe(false);
@@ -651,8 +661,9 @@ describe('ComponentViewerBase', () => {
             .spyOn(controller as unknown as { schedulePendingUpdate: (reason: UpdateReason) => void }, 'schedulePendingUpdate')
             .mockImplementation(() => undefined);
 
-        const handleLockInstance = (controller as unknown as { handleLockInstance: (node: ScvdGuiInterface) => void }).handleLockInstance.bind(controller);
-        handleLockInstance(root);
+        inst.getInstanceKey.mockReturnValue('root');
+        const toggle = () => controller.lockRow('root/out');
+        toggle();
 
         expect(scheduleSpy).not.toHaveBeenCalled();
     });
@@ -680,7 +691,7 @@ describe('ComponentViewerBase', () => {
         expect(componentViewerLogger.info).toHaveBeenCalledWith('Test Class: Auto refresh disabled');
     });
 
-    it('filterTree command opens input box and applies filter live after 3 chars', async () => {
+    it('previews text filters on every edit', async () => {
         await controller.activate(tracker as unknown as GDBTargetDebugTracker);
 
         const registerCommandMock = asMockedFunction(vscode.commands.registerCommand);
@@ -696,18 +707,16 @@ describe('ComponentViewerBase', () => {
         expect(inputBox).toBeDefined();
         expect(inputBox.show).toHaveBeenCalled();
 
-        // Simulate typing 3 chars — should apply filter
         const onChangeHandler = inputBox._handlers.onDidChangeValue[0];
         inputBox.value = 'abc';
         onChangeHandler('abc');
-        expect(provider.setFilter).toHaveBeenCalledWith('abc');
+        expect(provider.setFilter).toHaveBeenCalledWith({ kind: 'text', text: 'abc' });
         expect(vscode.commands.executeCommand).toHaveBeenCalledWith('setContext', 'testClass.filterActive', true);
 
-        // Simulate typing less than 3 chars — should still apply filter
         jest.clearAllMocks();
         inputBox.value = 'ab';
         onChangeHandler('ab');
-        expect(provider.setFilter).toHaveBeenCalledWith('ab');
+        expect(provider.setFilter).toHaveBeenCalledWith({ kind: 'text', text: 'ab' });
 
         // Simulate clearing the input — should clear filter
         jest.clearAllMocks();
@@ -717,7 +726,7 @@ describe('ComponentViewerBase', () => {
         expect(vscode.commands.executeCommand).toHaveBeenCalledWith('setContext', 'testClass.filterActive', false);
     });
 
-    it('filterTree command debounces saving filter state', async () => {
+    it('persists no preview while the filter dialog is being edited', async () => {
         jest.useFakeTimers();
         try {
             const saveSpy = jest.spyOn(controller as unknown as { saveCurrentState: () => Promise<void> }, 'saveCurrentState').mockResolvedValue(undefined);
@@ -733,7 +742,7 @@ describe('ComponentViewerBase', () => {
             expect(saveSpy).not.toHaveBeenCalled();
 
             jest.advanceTimersByTime(1000);
-            expect(saveSpy).toHaveBeenCalled();
+            expect(saveSpy).not.toHaveBeenCalled();
         } finally {
             jest.useRealTimers();
         }
@@ -750,10 +759,9 @@ describe('ComponentViewerBase', () => {
         const inputBox = asMockedFunction(vscode.window.createInputBox).mock.results[0]?.value;
         const onAcceptHandler = inputBox._handlers.onDidAccept[0];
 
-        // Accept with short value (< 3 chars) still applies filter
         inputBox.value = 'ab';
         onAcceptHandler();
-        expect(provider.setFilter).toHaveBeenCalledWith('ab');
+        expect(provider.setFilter).toHaveBeenCalledWith({ kind: 'text', text: 'ab' });
         expect(inputBox.hide).toHaveBeenCalled();
     });
 
@@ -820,7 +828,7 @@ describe('ComponentViewerBase', () => {
         accept();
         expect(input.value).toBe('Mode = A');
         accept();
-        expect(provider.setFilterQuery).toHaveBeenCalledWith({ kind: 'field', label: 'Status', value: 'Mode = A' });
+        expect(provider.setFilter).toHaveBeenCalledWith({ kind: 'field', label: 'Status', value: 'Mode = A' });
         expect(input.hide).toHaveBeenCalledTimes(1);
     });
 
@@ -842,7 +850,7 @@ describe('ComponentViewerBase', () => {
             controller = createController(context, provider);
             await controller.activate(tracker as unknown as GDBTargetDebugTracker);
             provider.setRoots([pending, dma]);
-            provider.setFilterQuery(field);
+            provider.setFilter(field);
         });
 
         it('reopens both field steps and replaces the field with the confirmed text', () => {
@@ -893,9 +901,10 @@ describe('ComponentViewerBase', () => {
         const branch = makeGuiNode('branch', [makeGuiNode('match1'), makeGuiNode('other')]);
         const closed = makeGuiNode('closed', [makeGuiNode('match2')]);
         provider.setRoots([branch, closed]);
-        provider.setFilter('match');
+        provider.setFilter({ kind: 'text', text: 'match' });
         provider.toggleById('branch');
-        provider.setElementExpanded(closed, false);
+        provider.toggleById('closed'); // Show all
+        provider.toggleById('closed'); // Close
         await controller.activate(tracker as unknown as GDBTargetDebugTracker);
 
         const inputBox = openFilterTree();
@@ -905,12 +914,12 @@ describe('ComponentViewerBase', () => {
         if (edit) {
             onChangeHandler('');
             onChangeHandler('other');
-            expect(provider.filterPattern).toBe('other');
+            expect(provider.filter).toEqual({ kind: 'text', text: 'other' });
         }
 
         onHideHandler();
 
-        expect(provider.filterPattern).toBe('match');
+        expect(provider.filter).toEqual({ kind: 'text', text: 'match' });
         expect(provider.isShowingAllChildrenDuringFilter(branch)).toBe(true);
         expect(provider.isExpanded(closed)).toBe(false);
         provider.setFilter(undefined);
@@ -919,10 +928,15 @@ describe('ComponentViewerBase', () => {
 
     async function openFilterSuggestions(row: ScvdGuiInterface): Promise<void> {
         await controller.activate(tracker as unknown as GDBTargetDebugTracker);
-        jest.mocked(provider.getNode).mockReturnValue(row);
+        const menu = jest.spyOn(ComponentViewerWebviewProvider.prototype, 'takeMenu').mockImplementation((invocation, id) =>
+            invocation === 'clicked' && id === row.getGuiId() ? row : undefined);
         const handler = jest.mocked(vscode.commands.registerCommand).mock.calls
             .find(([command]) => command === 'vscode-cmsis-debugger.testClass.filterSuggestions')?.[1];
-        await handler?.({ rowId: row.getGuiId() });
+        try {
+            await handler?.({ rowId: row.getGuiId(), invocation: 'clicked' });
+        } finally {
+            menu.mockRestore();
+        }
     }
 
     it('shows native separators for the clicked row and its children in the filter picker', async () => {
@@ -956,9 +970,9 @@ describe('ComponentViewerBase', () => {
         expect(input.value).toBe('Field 15');
         input._handlers.onDidAccept[0]();
         expect(input.value).toBe('15');
-        expect(provider.setFilterQuery).not.toHaveBeenCalled();
+        expect(provider.setFilter).not.toHaveBeenCalled();
         input._handlers.onDidAccept[0]();
-        expect(provider.setFilterQuery).toHaveBeenCalledWith({ kind: 'field', label: 'Field 15', value: '15' });
+        expect(provider.setFilter).toHaveBeenCalledWith({ kind: 'field', label: 'Field 15', value: '15' });
     });
 
     async function selectFilterSuggestion(label: string): Promise<void> {
@@ -977,7 +991,7 @@ describe('ComponentViewerBase', () => {
         input._handlers.onDidChangeValue[0](input.value);
         expect(provider.setFilter).not.toHaveBeenCalled();
         input._handlers.onDidAccept[0]();
-        expect(provider.setFilter).toHaveBeenCalledWith('En 0');
+        expect(provider.setFilter).toHaveBeenCalledWith({ kind: 'text', text: 'En 0' });
     });
 
     it('prefills the label and then the literal value before applying the edited field filter', async () => {
@@ -993,11 +1007,10 @@ describe('ComponentViewerBase', () => {
         expect(input.value).toBe('Mode = A');
         expect(input.title).toBe('Filter Tree — Value');
         expect(input.step).toBe(2);
-        expect(provider.setFilterQuery).not.toHaveBeenCalled();
         expect(provider.setFilter).not.toHaveBeenCalled();
         input.value = 'Mode = B';
         input._handlers.onDidAccept[0]();
-        expect(provider.setFilterQuery).toHaveBeenCalledWith({ kind: 'field', label: 'State', value: 'Mode = B' });
+        expect(provider.setFilter).toHaveBeenCalledWith({ kind: 'field', label: 'State', value: 'Mode = B' });
     });
 
     it.each(['En 1', 'Status = Mode = A'])('discards the suggestion %s on Escape', async label => {
@@ -1005,7 +1018,6 @@ describe('ComponentViewerBase', () => {
         const input = asMockedFunction(vscode.window.createInputBox).mock.results[0].value;
         input._handlers.onDidHide[0]();
         expect(provider.setFilter).not.toHaveBeenCalled();
-        expect(provider.setFilterQuery).not.toHaveBeenCalled();
         expect(input.dispose).toHaveBeenCalled();
     });
 
@@ -1037,26 +1049,14 @@ describe('ComponentViewerBase', () => {
         await unlockHandler?.(root);
     });
 
-    it('skips lock operations when gui trees are missing', () => {
-        const instMissingTree = instanceFactory();
-        instMissingTree.getGuiTree = jest.fn<ScvdGuiInterface[] | undefined, []>(() => undefined);
-        (controller as unknown as { _instances: unknown[] })._instances = [{ componentViewerInstance: instMissingTree, lockState: false, sessionId: 's1', dirtyWhileLocked: false }];
-
-        const handleLockInstance = (controller as unknown as { handleLockInstance: (node: ScvdGuiInterface) => void }).handleLockInstance.bind(controller);
-        handleLockInstance(makeGuiNode('root'));
-        expect(provider.refresh).not.toHaveBeenCalled();
-    });
-
     it('returns early when gui tree disappears after toggling lock', () => {
-        const root = makeGuiNode('root');
         const inst = instanceFactory();
-        inst.getGuiTree = jest.fn<ScvdGuiInterface[] | undefined, []>()
-            .mockReturnValueOnce([root])
-            .mockReturnValueOnce(undefined);
+        inst.getGuiTree.mockReturnValue(undefined);
         (controller as unknown as { _instances: unknown[] })._instances = [{ componentViewerInstance: inst, lockState: false, sessionId: 's1', dirtyWhileLocked: false }];
 
-        const handleLockInstance = (controller as unknown as { handleLockInstance: (node: ScvdGuiInterface) => void }).handleLockInstance.bind(controller);
-        handleLockInstance(root);
+        inst.getInstanceKey.mockReturnValue('root');
+        const toggle = () => controller.lockRow('root/out');
+        toggle();
 
         expect(provider.refresh).not.toHaveBeenCalled();
     });
@@ -1252,6 +1252,7 @@ describe('ComponentViewerBase', () => {
         await controller.activate(tracker as unknown as GDBTargetDebugTracker);
         const webviewProvider = (controller as unknown as { _webviewProvider: { onToggle: ((id: string) => void) | undefined } })._webviewProvider;
         expect(webviewProvider).toBeDefined();
+        jest.spyOn(provider, 'getNode').mockReturnValue(makeGuiNode('node-1'));
         const toggleSpy = jest.spyOn(provider, 'toggleById');
         webviewProvider!.onToggle?.('node-1');
         expect(toggleSpy).toHaveBeenCalledWith('node-1');
@@ -1334,25 +1335,6 @@ describe('ComponentViewerBase', () => {
             jest.restoreAllMocks();
         });
 
-        it('restorePeriodicUpdateAndFilter resets to defaults before applying saved state (prevents session state leaking)', async () => {
-            (controller as unknown as { _refreshTimerEnabled: boolean })._refreshTimerEnabled = false;
-            jest.spyOn(vscode.workspace, 'getConfiguration').mockReturnValue({
-                inspect: jest.fn().mockReturnValue({ globalValue: {}, workspaceValue: {} }),
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            } as any);
-
-            const session = debugSessionFactory('s1');
-            const restoreState = (controller as unknown as {
-                restorePeriodicUpdateAndFilter: (s: Session) => Promise<void>;
-            }).restorePeriodicUpdateAndFilter.bind(controller);
-            await restoreState(session);
-
-            expect((controller as unknown as { _refreshTimerEnabled: boolean })._refreshTimerEnabled).toBe(true);
-            expect(vscode.commands.executeCommand).toHaveBeenCalledWith('setContext', 'testClass.periodicUpdateEnabled', true);
-            expect(provider.setFilter).toHaveBeenCalledWith(undefined, false);
-            expect(vscode.commands.executeCommand).toHaveBeenCalledWith('setContext', 'testClass.filterActive', false);
-        });
-
         it('updates running target access context only when the active session changes', async () => {
             const executeCommandSpy = jest.spyOn(vscode.commands, 'executeCommand').mockResolvedValue(undefined);
             await controller.activate(tracker as unknown as GDBTargetDebugTracker);
@@ -1375,8 +1357,77 @@ describe('ComponentViewerBase', () => {
             expect(executeCommandSpy).toHaveBeenCalledWith('setContext', 'testClass.canAccessWhileRunning', false);
         });
 
-        it('restorePeriodicUpdateAndFilter restores periodicUpdateEnabled and filter from workspace settings', async () => {
-            asMockedFunction(readComponentViewerState).mockReturnValue({
+        it('restores a confirmed field after restarting and keeps a cleared filter after a stale session stops', async () => {
+            const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'cmsis-view-session-'));
+            const target = { solution: path.join(directory, 'Demo.csolution.yml'), target: 'Board', processor: 'Core0' };
+            // The solution is a fresh file within the temporary test directory.
+            // eslint-disable-next-line security/detect-non-literal-fs-filename
+            await fs.writeFile(target.solution, '');
+            const resolve = jest.spyOn(stateTargets, 'resolveStateTarget').mockResolvedValue(target);
+            asMockedFunction(readProjectViewerState).mockReturnValue({ filterPattern: 'legacy' });
+            provider = new ComponentViewerTreeDataProvider();
+            controller = createController(context, provider);
+            const first = debugSessionFactory('first');
+            const stale = debugSessionFactory('stale');
+            try {
+                await controller.activate(tracker as unknown as GDBTargetDebugTracker);
+                await tracker.callbacks.activeSession?.(stale);
+                await tracker.callbacks.activeSession?.(first);
+                expect(provider.filter).toEqual({ kind: 'text', text: 'legacy' });
+                const input = openFilterTree();
+                input._handlers.onDidTriggerButton[0](input.buttons[0]);
+                input.value = 'Enable';
+                input._handlers.onDidAccept[0]();
+                input.value = '1';
+                input._handlers.onDidAccept[0]();
+                input._handlers.onDidHide[0]();
+                await tracker.callbacks.activeSession?.(debugSessionFactory('restart'));
+                expect(provider.filter).toEqual({ kind: 'field', label: 'Enable', value: '1' });
+                const clear = jest.mocked(vscode.commands.registerCommand).mock.calls
+                    .find(([id]) => id.endsWith('.clearFilter'))?.[1];
+                expect(clear).toBeDefined();
+                await clear?.();
+                await tracker.callbacks.willStop?.(stale);
+                await tracker.callbacks.activeSession?.(debugSessionFactory('renamed'));
+                expect(provider.filter).toBeUndefined();
+                const saved = await readViewState(target, 'testClass');
+                expect(saved?.branches).toBeDefined();
+                expect(saved?.branches?.filter).toBeUndefined();
+            } finally {
+                resolve.mockRestore();
+                await fs.rm(directory, { recursive: true, force: true });
+            }
+        });
+
+        it('keeps edits on their original session and ignores a late initial load', async () => {
+            const first = debugSessionFactory('first');
+            const second = debugSessionFactory('second');
+            const late = debugSessionFactory('late');
+            let finishLoad: (() => void) | undefined;
+            late.getConfigStateKey = () => new Promise(resolve => { finishLoad = () => resolve('late'); });
+            asMockedFunction(readProjectViewerState).mockImplementation((_view, key) => ({ filterPattern: key }));
+            await controller.activate(tracker as unknown as GDBTargetDebugTracker);
+            const delayed = tracker.callbacks.activeSession?.(late);
+            await tracker.callbacks.activeSession?.(first);
+            const disable = asMockedFunction(vscode.commands.registerCommand).mock.calls
+                .find(([id]) => id.endsWith('.disablePeriodicUpdate'))?.[1];
+            expect(disable).toBeDefined();
+            await disable?.();
+            await tracker.callbacks.activeSession?.(second);
+            finishLoad?.();
+            await delayed;
+            expect(provider.restoreState).toHaveBeenLastCalledWith(expect.objectContaining({
+                branches: expect.objectContaining({ filter: { kind: 'text', text: 'second' } }),
+            }));
+            await tracker.callbacks.activeSession?.(first);
+            expect(provider.restoreState).toHaveBeenLastCalledWith(expect.objectContaining({
+                periodic: false, branches: expect.objectContaining({ filter: { kind: 'text', text: 'first' } }),
+            }));
+            expect(readProjectViewerState).toHaveBeenCalledTimes(3);
+        });
+
+        it('seeds a session from project-local viewer settings', async () => {
+            asMockedFunction(readProjectViewerState).mockReturnValue({
                 periodicUpdateEnabled: false,
                 filterPattern: 'word',
             });
@@ -1384,10 +1435,10 @@ describe('ComponentViewerBase', () => {
             const session = debugSessionFactory('s1');
             await tracker.callbacks.activeSession?.(session);
 
-            expect(readComponentViewerState).toHaveBeenCalledWith('testClass', 's1');
+            expect(readProjectViewerState).toHaveBeenCalledWith('testClass', 's1', undefined);
             expect((controller as unknown as { _refreshTimerEnabled: boolean })._refreshTimerEnabled).toBe(false);
             expect(vscode.commands.executeCommand).toHaveBeenCalledWith('setContext', 'testClass.periodicUpdateEnabled', false);
-            expect(provider.setFilter).toHaveBeenCalledWith('word');
+            expect(provider.restoreState).toHaveBeenCalledWith(expect.objectContaining({ branches: expect.objectContaining({ filter: { kind: 'text', text: 'word' } }) }));
             expect(vscode.commands.executeCommand).toHaveBeenCalledWith('setContext', 'testClass.filterActive', true);
         });
 
@@ -1403,8 +1454,7 @@ describe('ComponentViewerBase', () => {
             expect(clearComponentViewerState).toHaveBeenCalledWith('testClass');
             expect((controller as unknown as { _refreshTimerEnabled: boolean })._refreshTimerEnabled).toBe(true);
             expect(vscode.commands.executeCommand).toHaveBeenCalledWith('setContext', 'testClass.periodicUpdateEnabled', true);
-            expect(provider.setFilter).toHaveBeenCalledWith(undefined);
-            expect(provider.collapseAllElements).not.toHaveBeenCalled();
+            expect(provider.restoreState).toHaveBeenCalledWith({});
             expect(vscode.commands.executeCommand).toHaveBeenCalledWith('setContext', 'testClass.filterActive', false);
         });
 
@@ -1426,16 +1476,15 @@ describe('ComponentViewerBase', () => {
             expect(rootNode.isLocked).toBe(false);
         });
 
-        it('saveCurrentState writes the active session state', async () => {
-            (controller as unknown as { _activeSession: Session })._activeSession = {
-                session: { id: 's1', configuration: { name: 's1' } },
-                getConfigStateKey: async () => 'My-Target::Debug',
-            } as unknown as Session;
-            (provider as unknown as { filterPattern: string }).filterPattern = 'word';
-            (controller as unknown as { _refreshTimerEnabled: boolean })._refreshTimerEnabled = false;
-            await (controller as unknown as { saveCurrentState: () => Promise<void> }).saveCurrentState();
-
-            expect(writeComponentViewerState).toHaveBeenCalledWith('testClass', 'My-Target::Debug', false, 'word');
+        it('keeps edits in a session without an identifiable project', async () => {
+            await controller.activate(tracker as unknown as GDBTargetDebugTracker);
+            const session = debugSessionFactory('memory');
+            await tracker.callbacks.activeSession?.(session);
+            const view = controller as unknown as { saveCurrentState: (patch: { periodic: boolean }) => Promise<void> };
+            await view.saveCurrentState({ periodic: false });
+            await tracker.callbacks.activeSession?.(undefined);
+            await tracker.callbacks.activeSession?.(session);
+            expect(vscode.commands.executeCommand).toHaveBeenCalledWith('setContext', 'testClass.periodicUpdateEnabled', false);
         });
     });
 

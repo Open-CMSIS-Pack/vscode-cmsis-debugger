@@ -14,52 +14,74 @@
  * limitations under the License.
  */
 
+import { createHash } from 'node:crypto';
 import { ScvdGuiInterface } from './model/scvd-gui-interface';
 import { perf } from './stats-config';
+
+/** One registry per SCVD instance, retained across model revisions. */
+export class ScvdRowIdentity {
+    private readonly firstPathByHash = new Map<string, string>();
+
+    constructor(private readonly hash = (path: string): string => createHash('sha256').update(path).digest('hex')) {}
+
+    public assign(roots: ScvdGuiTree[], file: string): void {
+        const visit = (nodes: ScvdGuiTree[], parentPath: string, root?: ScvdGuiTree): void => {
+            const counts = new Map<string, number>();
+            for (const node of nodes) {
+                const label = node.getGuiName() ?? '';
+                const occurrence = counts.get(label) ?? 0;
+                counts.set(label, occurrence + 1);
+                const path = parentPath + '/' + JSON.stringify([label, occurrence]);
+                node.stateKey = JSON.stringify([file, path]);
+                if (root) {
+                    const digest = this.hash(path);
+                    const first = this.firstPathByHash.get(digest);
+                    if (first === undefined) {
+                        this.firstPathByHash.set(digest, path);
+                    }
+                    const key = first === undefined || first === path ? digest : digest + ':' + path;
+                    node.setId(root.getGuiId() + '/' + key);
+                }
+                visit(node.children, path, root ?? node);
+            }
+        };
+        visit(roots, '');
+    }
+}
 
 export class ScvdGuiTree implements ScvdGuiInterface {
     public info?: string;
     public isPinned?: boolean;
-    private _parent: ScvdGuiTree | undefined;
     private _id: string | undefined;
     private _name: string | undefined;
     private _value: string | undefined;
-    private _lineInfo: string | undefined;
-    private _children: ScvdGuiTree[] = [];
-    private _isPrint = false;
-    private _sourceKey: string | undefined;
-    private _idCursor: Map<string, number> = new Map<string, number>();
+    public readonly children: ScvdGuiTree[] = [];
+    public stateKey?: string;
+    private readonly rootOccurrences?: Map<string, number>;
 
     constructor(parent: ScvdGuiTree | undefined) {
-        this._parent = parent;
         if (parent) {
-            parent.addChild(this);
+            parent.children.push(this);
+        } else {
+            this.rootOccurrences = new Map();
         }
     }
 
-    public createChild(key: string, idSegmentBase?: string): ScvdGuiTree {
+    public createChild(rootIdSegment?: string): ScvdGuiTree {
         const perfStartTime = perf?.start() ?? 0;
-        const segmentBase = idSegmentBase ?? key;
         const child = new ScvdGuiTree(this);
-        child._sourceKey = segmentBase;
-        const segment = this.nextIdSegment(segmentBase);
-        child.setId(this.buildChildId(segment));
+        if (this.rootOccurrences && rootIdSegment !== undefined) {
+            const occurrence = this.rootOccurrences.get(rootIdSegment) ?? 0;
+            this.rootOccurrences.set(rootIdSegment, occurrence + 1);
+            const segment = occurrence ? `${rootIdSegment}-${occurrence}` : rootIdSegment;
+            child.setId(this._id ? `${this._id}/${segment}` : segment);
+        }
         perf?.end(perfStartTime, 'guiTreeMs', 'guiTreeCalls');
         return child;
     }
 
-    private nextIdSegment(segmentBase: string): string {
-        const nextIndex = this._idCursor.get(segmentBase) ?? 0;
-        this._idCursor.set(segmentBase, nextIndex + 1);
-        return nextIndex === 0 ? segmentBase : `${segmentBase}-${nextIndex}`;
-    }
-
-    private buildChildId(segment: string): string {
-        return this._id ? `${this._id}/${segment}` : segment;
-    }
-
-    public get parent(): ScvdGuiTree | undefined {
-        return this._parent;
+    public get isInstanceRoot(): boolean {
+        return this.rootOccurrences !== undefined;
     }
 
     public getGuiId(): string | undefined {
@@ -70,73 +92,10 @@ export class ScvdGuiTree implements ScvdGuiInterface {
         this._id = value;
     }
 
-    public get isPrint(): boolean {
-        return this._isPrint;
-    }
-    public set isPrint(value: boolean) {
-        this._isPrint = value;
-    }
-
-    private set name(value: string | undefined) {
-        this._name = value;
-    }
-    public get name(): string | undefined {
-        return this._name;
-    }
-
-    public get value(): string | undefined {
-        return this._value;
-    }
-
-    public get children(): ScvdGuiTree[] {
-        return this._children;
-    }
-
-    protected addChild(child: ScvdGuiTree): void {
-        this._children.push(child);
-    }
-
-    public clear(): void {
-        this._children = [];
-        this._idCursor.clear();
-    }
-
-    /** Carry pins across a refresh by matching unique siblings within the same source branch. */
-    public static restorePins(previous: ScvdGuiTree[], current: ScvdGuiTree[]): void {
-        if (!previous.some(ScvdGuiTree.hasPinInBranch)) {
-            return;
-        }
-        const indexByIdentity = (nodes: ScvdGuiTree[]): Map<string, ScvdGuiTree | undefined> => {
-            const index = new Map<string, ScvdGuiTree | undefined>();
-            for (const node of nodes) {
-                const key = JSON.stringify([node._sourceKey, node.name]);
-                index.set(key, index.has(key) ? undefined : node);
-            }
-            return index;
-        };
-        const currentByIdentity = indexByIdentity(current);
-        for (const [key, previousNode] of indexByIdentity(previous)) {
-            const currentNode = currentByIdentity.get(key);
-            if (previousNode && currentNode) {
-                if (previousNode.isPinned) {
-                    currentNode.isPinned = true;
-                }
-                ScvdGuiTree.restorePins(previousNode.children, currentNode.children);
-            }
-        }
-    }
-
-    private static hasPinInBranch(node: ScvdGuiInterface): boolean {
-        return node.isPinned === true || node.getGuiChildren().some(ScvdGuiTree.hasPinInBranch);
-    }
-
-    public detach(): void {
-        if (!this._parent) {
-            return;
-        }
+    public removeChild(child: ScvdGuiTree): void {
         const perfStartTime = perf?.start() ?? 0;
-        this._parent._children = this._parent._children.filter(child => child !== this);
-        this._parent = undefined;
+        const index = this.children.lastIndexOf(child);
+        if (index >= 0) this.children.splice(index, 1);
         perf?.end(perfStartTime, 'guiTreeDetachMs', 'guiTreeDetachCalls');
     }
 
@@ -148,37 +107,19 @@ export class ScvdGuiTree implements ScvdGuiInterface {
         this._value = value;
     }
 
-    public setGuiLineInfo(value: string | undefined) {
-        this._lineInfo = value;
-    }
-
-    // --------  ScvdGuiInterface methods --------
-    public getGuiEntry(): { name: string | undefined; value: string | undefined } {
-        return { name: this._name, value: this._value };
-    }
-
     public getGuiChildren(): ScvdGuiInterface[] {
         return this.children;
     }
 
     public getGuiName(): string | undefined {
-        return this.name;
+        return this._name;
     }
 
     public getGuiValue(): string | undefined {
-        return this.value;
-    }
-
-    public getGuiConditionResult(): boolean {
-        return true;
-    }
-
-    public getGuiLineInfo(): string | undefined {
-        return this._lineInfo;
+        return this._value;
     }
 
     public hasGuiChildren(): boolean {
-        return this._children.length > 0;
+        return this.children.length > 0;
     }
-    // --------  ScvdGuiInterface methods --------
 }

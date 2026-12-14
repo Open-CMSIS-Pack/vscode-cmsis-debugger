@@ -19,21 +19,20 @@ import {
     clearAllViewState,
     clearComponentViewerState,
     clearLiveWatchState,
-    readComponentViewerState,
+    readProjectViewerState,
     readCpuStates,
     readLiveWatchState,
-    writeComponentViewerState,
     writeCpuStates,
     writeLiveWatchState,
 } from './dynamic-view-states';
 
 const CONFIG_KEY = 'My-Target::Debug';
 
-function mockGetConfiguration(globalValue: Record<string, unknown> = {}, workspaceValue: Record<string, unknown> = {}): jest.Mock {
+function mockGetConfiguration(globalValue: Record<string, unknown> = {}, workspaceValue: Record<string, unknown> = {}, workspaceFolderValue?: Record<string, unknown>): jest.Mock {
     const updateMock = jest.fn().mockResolvedValue(undefined);
     jest.spyOn(vscode.workspace, 'getConfiguration').mockReturnValue({
         update: updateMock,
-        inspect: jest.fn().mockReturnValue({ globalValue, workspaceValue }),
+        inspect: jest.fn().mockReturnValue({ globalValue, workspaceValue, workspaceFolderValue }),
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any);
     return updateMock;
@@ -45,147 +44,17 @@ describe('dynamic-view-states', () => {
     });
 
     describe('Component Viewer state', () => {
-        it('returns user-level state when workspace is empty', () => {
-            mockGetConfiguration({
-                [CONFIG_KEY]: {
-                    componentViewer: {
-                        periodicUpdateEnabled: false,
-                    },
-                },
-            });
-            expect(readComponentViewerState('componentViewer', CONFIG_KEY)).toEqual({
-                periodicUpdateEnabled: false,
-            });
-        });
-
-        it('merges user and workspace state when reading', () => {
-            mockGetConfiguration(
-                {
-                    [CONFIG_KEY]: {
-                        componentViewer: {
-                            periodicUpdateEnabled: false,
-                            filterPattern: 'user-filter',
-                        },
-                    },
-                },
-                {
-                    [CONFIG_KEY]: {
-                        componentViewer: {
-                            periodicUpdateEnabled: true,
-                        },
-                    },
-                }
-            );
-            expect(readComponentViewerState('componentViewer', CONFIG_KEY)).toEqual({
-                periodicUpdateEnabled: true,
-                filterPattern: 'user-filter',
-            });
-        });
-
-        it('writes disabled periodic update state to workspace settings', async () => {
-            const updateMock = mockGetConfiguration();
-            await writeComponentViewerState('componentViewer', CONFIG_KEY, false, undefined);
-            expect(updateMock).toHaveBeenCalledWith(
-                'vscode-cmsis-debugger.viewState',
-                {
-                    [CONFIG_KEY]: {
-                        componentViewer: {
-                            periodicUpdateEnabled: false,
-                        },
-                    },
-                },
-                vscode.ConfigurationTarget.Workspace
-            );
-        });
-
-        it('removes workspace state when periodic update is enabled', async () => {
-            const updateMock = mockGetConfiguration();
-            await writeComponentViewerState('componentViewer', CONFIG_KEY, true, undefined);
-            expect(updateMock).toHaveBeenCalledWith(
-                'vscode-cmsis-debugger.viewState',
-                undefined,
-                vscode.ConfigurationTarget.Workspace
-            );
-        });
-
-        it('writes explicit enabled state when user setting disables periodic update', async () => {
-            const updateMock = mockGetConfiguration({
-                [CONFIG_KEY]: {
-                    componentViewer: {
-                        periodicUpdateEnabled: false,
-                    },
-                },
-            });
-            await writeComponentViewerState('componentViewer', CONFIG_KEY, true, undefined);
-            expect(updateMock).toHaveBeenCalledWith(
-                'vscode-cmsis-debugger.viewState',
-                {
-                    [CONFIG_KEY]: {
-                        componentViewer: {
-                            periodicUpdateEnabled: true,
-                        },
-                    },
-                },
-                vscode.ConfigurationTarget.Workspace
-            );
-        });
-
-        it('does not write explicit enabled state when only workspace disables periodic update', async () => {
-            const updateMock = mockGetConfiguration(
-                {},
-                {
-                    [CONFIG_KEY]: {
-                        componentViewer: {
-                            periodicUpdateEnabled: false,
-                        },
-                    },
-                }
-            );
-            await writeComponentViewerState('componentViewer', CONFIG_KEY, true, undefined);
-            expect(updateMock).toHaveBeenCalledWith(
-                'vscode-cmsis-debugger.viewState',
-                undefined,
-                vscode.ConfigurationTarget.Workspace
-            );
-        });
-
-        it('preserves other workspace entries when writing state', async () => {
-            const otherConfigKey = 'Other-Target::Debug';
-            const updateMock = mockGetConfiguration(
-                {},
-                {
-                    [otherConfigKey]: {
-                        componentViewer: {
-                            periodicUpdateEnabled: false,
-                        },
-                    },
-                }
-            );
-            await writeComponentViewerState('componentViewer', CONFIG_KEY, true, 'user-filter');
-            expect(updateMock).toHaveBeenCalledWith(
-                'vscode-cmsis-debugger.viewState',
-                {
-                    [otherConfigKey]: {
-                        componentViewer: {
-                            periodicUpdateEnabled: false,
-                        },
-                    },
-                    [CONFIG_KEY]: {
-                        componentViewer: {
-                            filterPattern: 'user-filter',
-                        },
-                    },
-                },
-                vscode.ConfigurationTarget.Workspace
-            );
-        });
-
-        it('ignores unsupported component viewer ids', async () => {
-            const updateMock = mockGetConfiguration();
-            expect(readComponentViewerState('wrongId', CONFIG_KEY)).toBeUndefined();
-
-            await writeComponentViewerState('wrongId', CONFIG_KEY, false, undefined);
-            expect(updateMock).not.toHaveBeenCalled();
+        it('seeds each viewer from project settings and ignores user settings', () => {
+            const user = { [CONFIG_KEY]: { componentViewer: { filterPattern: 'user-only' } } };
+            mockGetConfiguration(user);
+            expect(readProjectViewerState('componentViewer', CONFIG_KEY)).toBeUndefined();
+            const workspace = { [CONFIG_KEY]: { componentViewer: { periodicUpdateEnabled: false, filterPattern: 'workspace' },
+                corePeripherals: { filterPattern: 'core' } } };
+            const folder = { [CONFIG_KEY]: { componentViewer: { filterPattern: 'folder' } } };
+            mockGetConfiguration(user, workspace, folder);
+            expect(readProjectViewerState('componentViewer', CONFIG_KEY)).toEqual({ periodicUpdateEnabled: false, filterPattern: 'folder' });
+            expect(readProjectViewerState('corePeripherals', CONFIG_KEY)).toEqual({ filterPattern: 'core' });
+            expect(readProjectViewerState('wrongId', CONFIG_KEY)).toBeUndefined();
         });
 
         it('clears only the requested component viewer state and preserves other view state', async () => {
@@ -241,25 +110,11 @@ describe('dynamic-view-states', () => {
                 },
                 vscode.ConfigurationTarget.Workspace
             );
-            expect(updateMock).toHaveBeenCalledWith(
-                'vscode-cmsis-debugger.viewState',
-                {
-                    [CONFIG_KEY]: {
-                        corePeripherals: {
-                            periodicUpdateEnabled: false,
-                        },
-                    },
-                },
-                vscode.ConfigurationTarget.Global
-            );
+            expect(updateMock).toHaveBeenCalledTimes(1);
         });
 
         it('clears both workspace and global levels', async () => {
-            const updateMock = jest.fn().mockResolvedValue(undefined);
-            jest.spyOn(vscode.workspace, 'getConfiguration').mockReturnValue({
-                update: updateMock,
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            } as any);
+            const updateMock = mockGetConfiguration();
             await clearAllViewState();
             expect(updateMock).toHaveBeenCalledWith(
                 'vscode-cmsis-debugger.viewState',

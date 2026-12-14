@@ -38,14 +38,6 @@ export class StatementItem extends StatementBase {
         }
 
         await this.onExecute(executionContext, guiTree);
-
-        /* Example code for evaluating children.
-           Normally this happens here, but in this case it’s done in onExecute
-           to account for nameless item and print.
-
-        for (const child of this.children) {  // executed in list
-            await child.executeStatement(executionContext, guiTree);
-        }*/
     }
 
     protected override async onExecute(executionContext: ExecutionContext, guiTree: ScvdGuiTree): Promise<void> {
@@ -84,7 +76,7 @@ export class StatementItem extends StatementBase {
         }
 
         // Create the GUI node
-        const childGuiTree = this.getOrCreateGuiChild(guiTree, guiName);
+        const childGuiTree = this.createGuiChild(guiTree);
         perf?.recordGuiItemNode();
         childGuiTree.setGuiName(guiName);
         childGuiTree.setGuiValue(guiValue);
@@ -107,14 +99,8 @@ export class StatementItem extends StatementBase {
         const hasName = guiName.trim() !== '';
         const hasValue = guiValue.trim() !== '';
 
-        if (hasNonPrintChildren) {
-            // For containers: remove if no value and no GUI children
-            if (!hasValue && !childGuiTree.hasGuiChildren()) {
-                childGuiTree.detach();
-            // Also remove if no name, no value (even if it has GUI children that will display)
-            } else if (!hasName && !hasValue) {
-                childGuiTree.detach();
-            }
+        if (hasNonPrintChildren && !hasValue && (!hasName || !childGuiTree.hasGuiChildren())) {
+            guiTree.removeChild(childGuiTree);
         }
     }
 }

@@ -332,9 +332,9 @@ The **Trace and Live View**
 (available from the VS Code Activity Bar) currently contains the [**LIVE WATCH**](#live-watch), the
 [**COMPONENT VIEWER**](#component-viewer), and the [**CORE PERIPHERALS**](#core-peripherals) views.
 
-The CMSIS Debugger stores dynamic view state per debug configuration in the `vscode-cmsis-debugger.viewState` VS Code workspace setting. The stored state includes view-specific configurations, e.g. the last filter text and periodic update options for the [**COMPONENT VIEWER**](#component-viewer), and the `enabled`/`disabled` state of the [CPU Time](#cpu-time) display.
+[Component Viewer](#component-viewer) and [Core Peripherals](#core-peripherals) restore filters, pins, expanded branches, periodic updates and table layout for each CMSIS target and processor. The debugger saves confirmed changes in `.cmsis/<solution>+<target-type>/component-view-state.json` beside the owning solution file. Switching between active debug sessions restores each session's own view.
 
-When you start the same debug configuration again, its previous state is restored automatically. To clear the stored state, run the **CMSIS Debugger: Reset All Dynamic View States** command from the Command Palette.
+CPU Time and Live Watch store their settings per debug configuration in the `vscode-cmsis-debugger.viewState` workspace setting. Older workspace entries for Component Viewer and Core Peripherals supply the initial filter and periodic-update preference for a new target entry. Run **CMSIS Debugger: Reset All Dynamic View States** from the Command Palette to clear the saved state.
 
 #### LIVE WATCH
 

@@ -136,11 +136,11 @@ export const activate = async (context: vscode.ExtensionContext): Promise<void> 
     // Register reset dynamic view state command
     context.subscriptions.push(
         vscode.commands.registerCommand('vscode-cmsis-debugger.resetDynamicViewState', async () => {
-            await clearAllViewState();
             await Promise.all([
+                clearAllViewState(),
                 cpuStates.resetViewState(),
-                componentViewer.resetRuntimeViewState(),
-                corePeripherals.resetRuntimeViewState(),
+                componentViewer.resetViewState(false),
+                corePeripherals.resetViewState(false),
                 liveWatchTreeDataProvider.resetRuntimeViewState(),
             ]);
         })

@@ -184,7 +184,6 @@ exports[`GDBTargetDebugSession with launch configuration returns a cbuild object
   },
   "cbuildRunDir": Any<String>,
   "cbuildRunFileLocator": CBuildRunFileLocator {},
-  "cbuildRunFilePath": "test-data/multi-core.cbuild-run.yml",
   "reader": VscodeFileReader {
     "cbuildRunFileLocator": CBuildRunFileLocator {},
   },
