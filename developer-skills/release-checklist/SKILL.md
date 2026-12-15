@@ -14,10 +14,10 @@ Review and report, without making changes unless requested or authorized:
 - Compare `TPIP.md` and `docs/third-party-licenses.json` against intended tools, `package.json`, and the relevant `package-lock.json` dependencies. Identify provisional versions and links.
 - Check the actual local tool artifacts, not just the manifest: release pins do not establish the provenance of existing files in `tools/`.
 
-If a requested tool release is unavailable, offer these two choices:
+If a requested tool release is unavailable, offer the applicable choices below. For arm-none-eabi-gdb, use an available fixed release or pause until the requested release is available; nightly is not supported.
 
 - **Latest public:** Use the latest public release.
-- **Nightly:** Use the nightly build and make provisional updates to documentation, `TPIP.md`, `docs/third-party-licenses.json`, and `CHANGELOG.md` based on the requested version.
+- **Nightly (pyTS, pyOCD, and ctrace only):** Use the nightly build and make provisional updates to documentation, `TPIP.md`, `docs/third-party-licenses.json`, and `CHANGELOG.md` based on the requested version.
 
 Wait for the user's choice. For nightly, retain the nightly definition and report the actual nightly version and its difference from the requested version; recheck it after installation because it may change. Add future links as directed even if they cannot yet be resolved; identify them as provisional and do not exclude them from the Markdown link check, which should report failures until they resolve. Pause before packaging when a mismatch is discovered; proceed only when the user has accepted it. Download independent, confirmed release tools while waiting when practical.
 
