@@ -20,6 +20,7 @@ tsconfig.json
 tools/**/target.txt
 tools/**/sha256.txt
 docs
+developer-skills
 *.config.{mjs,js,mts,ts}
 *.setup.{mjs,js,mts,ts}
 
