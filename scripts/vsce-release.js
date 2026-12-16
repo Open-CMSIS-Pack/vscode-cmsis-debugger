@@ -22,7 +22,8 @@
  * CLI usage:
  * - Preferred: npm run package
  * - With extra vsce flags: npm run package -- <vsce-args>
- * - Direct invocation: node ./scripts/vsce-release.js [package] [vsce-args]
+ *
+ * Run through npm so prepackage can stage the security policy.
  *
  * Notes:
  * - This helper only supports the `package` command.

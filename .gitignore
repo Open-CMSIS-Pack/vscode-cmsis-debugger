@@ -17,3 +17,6 @@ test-report.html
 # Local packaging outputs
 artifacts/
 vsix-extracted-temp/
+
+# Organization security policy downloaded before packaging
+/SECURITY.md
