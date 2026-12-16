@@ -37,14 +37,15 @@ function getSelectedText(): string | undefined {
     return text && text.trim().length > 0 ? text : undefined;
 }
 
-function buildVscodeContext(row: FlatRow, copyText: string): string {
+function buildVscodeContext(row: FlatRow, copyText: string, invocation: string): string {
     const rowCopyText = row.value ? `${row.name}\t${row.value}` : row.name;
     return JSON.stringify({
-        rowId: row.id,
+        rowId: row.id, invocation,
         copyText,
         copyRowText: rowCopyText,
         hasCopyText: Boolean(copyText),
         hasRowValue: Boolean(row.value),
+        hasRowChildren: row.hasChildren,
         isRowLockable: Boolean(row.lockEnabled),
         isRowLocked: Boolean(row.locked),
     });
@@ -54,6 +55,18 @@ export function TreeTable({ vscodeApi }: TreeTableProps): React.ReactElement {
     const suppressDefaultContextMenu = JSON.stringify({
         preventDefaultContextMenuItems: true,
     });
+    const [revision, setRevision] = useState(0);
+    const [session, setSession] = useState<string>();
+    const currentSession = useRef<string>();
+    const pendingScroll = useRef<Extract<WebviewToHostMessage, { type: 'layout' }>>();
+    const scrollTimer = useRef<ReturnType<typeof setTimeout>>();
+    const flushScroll = useCallback(() => {
+        clearTimeout(scrollTimer.current);
+        if (pendingScroll.current) vscodeApi.postMessage(pendingScroll.current);
+        pendingScroll.current = undefined;
+    }, [vscodeApi]);
+    const legacySelectedId = useRef<string>();
+    const restoredScroll = useRef<number | undefined>(undefined);
     const [rows, setRows] = useState<FlatRow[]>([]);
     const [viewState, setViewState] = useState<ViewState>('empty');
     const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
@@ -64,7 +77,6 @@ export function TreeTable({ vscodeApi }: TreeTableProps): React.ReactElement {
     const scrollContainerRef = useRef<HTMLDivElement>(null);
     const tableContainerRef = useRef<HTMLDivElement>(null);
     const pendingScrollTop = useRef<number | undefined>(undefined);
-    const scrollRafId = useRef<number>(0);
     const tooltipTimerId = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
     const [tooltipContent, setTooltipContent] = useState<TooltipContent | undefined>(undefined);
     const [tooltipPos, setTooltipPos] = useState({ x: 0, y: 0 });
@@ -84,62 +96,31 @@ export function TreeTable({ vscodeApi }: TreeTableProps): React.ReactElement {
             scrollContainerRef.current.scrollTop = 0;
             scrollContainerRef.current.style.setProperty('--scroll-top', '0px');
         }
-        vscodeApi.setState({ nameColWidth, scrollTop: 0 });
+        vscodeApi.setState({});
     }, [vscodeApi]);
 
     // Restore state on mount and signal readiness to the extension host
     useEffect(() => {
-        const state = vscodeApi.getState();
-        if (state?.nameColWidth && typeof state.nameColWidth === 'string') {
-            document.documentElement.style.setProperty('--name-col-width', state.nameColWidth);
-        }
-        if (state?.selectedId && typeof state.selectedId === 'string') {
-            setSelectedId(state.selectedId);
-        }
-        if (state?.scrollTop && typeof state.scrollTop === 'number') {
-            pendingScrollTop.current = state.scrollTop as number;
-        }
         vscodeApi.postMessage({ type: 'ready' });
-    }, []);
+        window.addEventListener('pagehide', flushScroll);
+        return () => {
+            window.removeEventListener('pagehide', flushScroll);
+            flushScroll();
+        };
+    }, [vscodeApi, flushScroll]);
 
-    // Restore scroll position once rows are rendered
-    useEffect(() => {
-        if (viewState === 'data' && pendingScrollTop.current !== undefined) {
-            const top = pendingScrollTop.current;
+    // Apply saved geometry after React commits the rows, before scroll events from
+    // restoration or a shorter refreshed table can be mistaken for user edits.
+    useLayoutEffect(() => {
+        const container = scrollContainerRef.current;
+        if (!container || viewState !== 'data') return;
+        if (pendingScrollTop.current !== undefined) {
+            container.scrollTop = pendingScrollTop.current;
             pendingScrollTop.current = undefined;
-            requestAnimationFrame(() => {
-                if (scrollContainerRef.current) {
-                    scrollContainerRef.current.scrollTop = top;
-                    scrollContainerRef.current.style.setProperty('--scroll-top', `${top}px`);
-                }
-            });
         }
-    }, [viewState]);
-
-    // Keep the resize handle aligned after expand/collapse/filter changes alter
-    // the scrollable height without necessarily firing a scroll event.
-    useEffect(() => {
-        if (viewState !== 'data') {
-            return;
-        }
-        const rafId = requestAnimationFrame(() => {
-            const scrollContainer = scrollContainerRef.current;
-            if (!scrollContainer) {
-                return;
-            }
-            const rowHeight = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--row-height'));
-            const contentHeight = rows.length * (Number.isFinite(rowHeight) ? rowHeight : 22);
-            const maxScrollTop = Math.max(0, contentHeight - scrollContainer.clientHeight);
-            const scrollTop = Math.min(scrollContainer.scrollTop, maxScrollTop);
-            if (scrollContainer.scrollTop !== scrollTop) {
-                scrollContainer.scrollTop = scrollTop;
-            }
-            scrollContainer.style.setProperty('--scroll-top', `${scrollTop}px`);
-            const state = vscodeApi.getState() ?? {};
-            vscodeApi.setState({ ...state, scrollTop });
-        });
-        return () => cancelAnimationFrame(rafId);
-    }, [rows, viewState, vscodeApi]);
+        restoredScroll.current = container.scrollTop;
+        container.style.setProperty('--scroll-top', `${container.scrollTop}px`);
+    }, [revision, viewState]);
 
     // Listen for messages from the extension host
     useEffect(() => {
@@ -150,6 +131,38 @@ export function TreeTable({ vscodeApi }: TreeTableProps): React.ReactElement {
 
             const msg = event.data;
             if (msg.type === 'update') {
+                if (currentSession.current !== msg.session) flushScroll();
+                currentSession.current = msg.session;
+                setSession(msg.session);
+                setRevision(msg.revision);
+                if (msg.layout) {
+                    const legacy = vscodeApi.getState();
+                    const width = msg.layout.columnWidth ?? legacy?.nameColWidth;
+                    document.documentElement.style.setProperty('--name-col-width', typeof width === 'string' ? width : '50%');
+                    setSelectedId(msg.layout.selected ?? undefined);
+                    legacySelectedId.current = msg.session && msg.layout.selected === undefined && typeof legacy?.selectedId === 'string'
+                        ? legacy.selectedId : undefined;
+                    const scroll = msg.layout.scrollTop ?? legacy?.scrollTop;
+                    pendingScrollTop.current = typeof scroll === 'number' ? scroll : 0;
+                    if (legacy && Object.keys(legacy).length && msg.session) {
+                        vscodeApi.setState({});
+                        vscodeApi.postMessage({ type: 'layout', session: msg.session, at: performance.timeOrigin + performance.now(), layout: {
+                            ...(typeof width === 'string' && !msg.layout.columnWidth && { columnWidth: width }),
+                            ...(typeof scroll === 'number' && msg.layout.scrollTop === undefined && { scrollTop: scroll }),
+                        } });
+                    }
+                }
+                if (legacySelectedId.current !== undefined && msg.rows.length && msg.session) {
+                    const selected = msg.rows.find(row => row.id === legacySelectedId.current)?.stateKey;
+                    legacySelectedId.current = undefined;
+                    if (selected) {
+                        setSelectedId(selected);
+                        vscodeApi.postMessage({ type: 'layout', session: msg.session, at: performance.timeOrigin + performance.now(), layout: { selected } });
+                    }
+                }
+                if (msg.removedSelection !== undefined) {
+                    setSelectedId(current => current === msg.removedSelection ? undefined : current);
+                }
                 setRows(msg.rows);
                 setLockable(msg.features?.lockable ?? false);
                 setLockTooltip(msg.features?.lockTooltip ?? 'Lock');
@@ -163,10 +176,18 @@ export function TreeTable({ vscodeApi }: TreeTableProps): React.ReactElement {
         }
         window.addEventListener('message', handleMessage);
         return () => window.removeEventListener('message', handleMessage);
-    }, [resetLocalViewState]);
+    }, [resetLocalViewState, flushScroll, vscodeApi]);
 
-    const handleToggle = useCallback((id: string, expanded: boolean) => {
-        vscodeApi.postMessage({ type: 'toggle', id, expanded });
+    useEffect(() => {
+        if (revision) vscodeApi.postMessage({ type: 'rendered', revision });
+    }, [revision, vscodeApi]);
+
+    const handleToggle = useCallback((id: string) => {
+        vscodeApi.postMessage({ type: 'toggle', id });
+    }, [vscodeApi]);
+
+    const handlePin = useCallback((id: string, target: number) => {
+        vscodeApi.postMessage({ type: 'pin', id, target });
     }, [vscodeApi]);
 
     const handleLock = useCallback((id: string) => {
@@ -174,13 +195,11 @@ export function TreeTable({ vscodeApi }: TreeTableProps): React.ReactElement {
     }, [vscodeApi]);
 
     const handleSelect = useCallback((id: string) => {
-        setSelectedId(prev => {
-            const newId = prev === id ? undefined : id;
-            const state = vscodeApi.getState() ?? {};
-            vscodeApi.setState({ ...state, selectedId: newId });
-            return newId;
-        });
-    }, [vscodeApi]);
+        const key = rows.find(row => row.id === id)?.stateKey;
+        const selected = key === selectedId ? null : key ?? null;
+        setSelectedId(selected ?? undefined);
+        if (session) vscodeApi.postMessage({ type: 'layout', session, at: performance.timeOrigin + performance.now(), layout: { selected } });
+    }, [rows, selectedId, session, vscodeApi]);
 
     const handleTableContextMenu = useCallback((e: React.MouseEvent<HTMLElement>) => {
         if (!(e.target instanceof HTMLElement)) {
@@ -204,8 +223,10 @@ export function TreeTable({ vscodeApi }: TreeTableProps): React.ReactElement {
             ? (row.lockEnabled || !row.value ? row.name : row.value)
             : row.name;
         const copyText = getSelectedText() ?? cellFallbackText;
-        cellElement.setAttribute('data-vscode-context', buildVscodeContext(row, copyText));
-    }, [rows]);
+        const invocation = crypto.randomUUID();
+        vscodeApi.postMessage({ type: 'context', invocation, revision, id: row.id });
+        cellElement.setAttribute('data-vscode-context', buildVscodeContext(row, copyText, invocation));
+    }, [rows, revision, vscodeApi]);
 
     const handleTooltipEnter = useCallback((content: TooltipContent, e: React.MouseEvent) => {
         clearTimeout(tooltipTimerId.current);
@@ -277,17 +298,17 @@ export function TreeTable({ vscodeApi }: TreeTableProps): React.ReactElement {
         return () => window.removeEventListener('resize', fitTooltip);
     }, [tooltipVisible, tooltipContent, tooltipPos]);
 
-    // Throttle scroll persistence to once per animation frame
-    const handleScroll = useCallback(() => {
-        cancelAnimationFrame(scrollRafId.current);
-        scrollRafId.current = requestAnimationFrame(() => {
-            if (!scrollContainerRef.current) return;
-            const state = vscodeApi.getState() ?? {};
-            const scrollTop = scrollContainerRef.current.scrollTop;
-            scrollContainerRef.current.style.setProperty('--scroll-top', `${scrollTop}px`);
-            vscodeApi.setState({ ...state, scrollTop });
-        });
-    }, [vscodeApi]);
+    const handleScroll = useCallback((event: React.UIEvent<HTMLDivElement>) => {
+        const container = event.currentTarget;
+        const scrollTop = container.scrollTop;
+        container.style.setProperty('--scroll-top', `${scrollTop}px`);
+        if (session && scrollTop !== restoredScroll.current) {
+            pendingScroll.current = { type: 'layout', session, at: performance.timeOrigin + performance.now(), layout: { scrollTop } };
+            clearTimeout(scrollTimer.current);
+            scrollTimer.current = setTimeout(flushScroll, 100);
+        }
+        restoredScroll.current = scrollTop;
+    }, [session, flushScroll]);
 
     // Column resize
     const handleResizeStart = useCallback((e: React.MouseEvent) => {
@@ -301,16 +322,21 @@ export function TreeTable({ vscodeApi }: TreeTableProps): React.ReactElement {
         const grabOffset = e.clientX - containerRect.left - dividerLeft;
         document.body.classList.add('resizing');
 
+        const resizeSession = session;
+        let finalWidth: string | undefined;
         function onMouseMove(ev: MouseEvent) {
+            if (resizeSession !== currentSession.current) return;
             const newWidth = ev.clientX - containerRect.left - grabOffset;
             const clampedWidth = Math.round(Math.min(containerWidth * 0.85, Math.max(containerWidth * 0.15, newWidth)));
             const widthValue = `${(clampedWidth / containerWidth) * 100}%`;
             document.documentElement.style.setProperty('--name-col-width', widthValue);
-            const state = vscodeApi.getState() ?? {};
-            vscodeApi.setState({ ...state, nameColWidth: widthValue });
+            finalWidth = widthValue;
         }
 
         function onMouseUp() {
+            if (resizeSession && resizeSession === currentSession.current && finalWidth) {
+                vscodeApi.postMessage({ type: 'layout', session: resizeSession, at: performance.timeOrigin + performance.now(), layout: { columnWidth: finalWidth } });
+            }
             document.body.classList.remove('resizing');
             document.removeEventListener('mousemove', onMouseMove);
             document.removeEventListener('mouseup', onMouseUp);
@@ -318,7 +344,7 @@ export function TreeTable({ vscodeApi }: TreeTableProps): React.ReactElement {
 
         document.addEventListener('mousemove', onMouseMove);
         document.addEventListener('mouseup', onMouseUp);
-    }, [vscodeApi]);
+    }, [session, vscodeApi]);
 
     if (viewState === 'loading') {
         return <div className="progress-container" data-vscode-context={suppressDefaultContextMenu}><div className="progress-bar" /></div>;
@@ -340,8 +366,9 @@ export function TreeTable({ vscodeApi }: TreeTableProps): React.ReactElement {
                                         lockable={lockable}
                                         lockTooltip={lockTooltip}
                                         unlockTooltip={unlockTooltip}
-                                        selected={selectedId === row.id}
+                                        selected={selectedId !== undefined && selectedId === row.stateKey}
                                         onToggle={handleToggle}
+                                        onPin={handlePin}
                                         onLock={handleLock}
                                         onSelect={handleSelect}
                                         onTooltipEnter={handleTooltipEnter}

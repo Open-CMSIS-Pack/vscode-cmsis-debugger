@@ -15,15 +15,14 @@
  */
 
 export interface ScvdGuiInterface {
+    readonly stateKey?: string;
     readonly info?: string;
-    getGuiEntry(): { name: string | undefined, value: string | undefined };
     getGuiChildren(): ScvdGuiInterface[];
-    getGuiName(): string | undefined ;
+    getGuiName(): string | undefined;
     getGuiValue(): string | undefined;
     getGuiId(): string | undefined;
-    getGuiConditionResult(): boolean;
-    getGuiLineInfo(): string | undefined;
     hasGuiChildren(): boolean;
     isRootInstance?: boolean;
     isLocked?: boolean;
+    isPinned?: boolean;
 }

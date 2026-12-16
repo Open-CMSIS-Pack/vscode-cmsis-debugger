@@ -19,6 +19,9 @@
  * Unit test for ComponentViewerBase class.
  */
 
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { DebugProtocol } from '@vscode/debugprotocol';
 import type { GDBTargetDebugTracker } from '../../../../debug-session';
@@ -31,7 +34,10 @@ import { ComponentViewerBase } from '../../component-viewer-base';
 import { ComponentViewerTreeDataProvider } from '../../component-viewer-tree-view';
 import type { ScvdGuiInterface } from '../../model/scvd-gui-interface';
 import { debugSessionFactory, trackerFactory, OnRefreshCallback, Session, TrackerCallbacks } from '../../../../debug-session/__test__/debug-session.factory';
-import { clearComponentViewerState, readComponentViewerState, writeComponentViewerState } from '../../../dynamic-view-states';
+import * as stateTargets from '../../component-view-state-target';
+import { readViewState } from '../../component-view-state-store';
+import { ComponentViewerWebviewProvider } from '../../component-viewer-webview-provider';
+import { clearComponentViewerState, readProjectViewerState } from '../../../dynamic-view-states';
 
 
 const instanceFactory = jest.fn(() => ({
@@ -65,8 +71,7 @@ jest.mock('../../../../logger', () => ({
 
 jest.mock('../../../dynamic-view-states', () => ({
     clearComponentViewerState: jest.fn().mockResolvedValue(undefined),
-    readComponentViewerState: jest.fn(),
-    writeComponentViewerState: jest.fn().mockResolvedValue(undefined),
+    readProjectViewerState: jest.fn(),
 }));
 
 function asMockedFunction<Args extends unknown[], Return>(
@@ -84,6 +89,10 @@ class TestClassScvdCollector implements ScvdCollector {
 }
 
 class TestClass extends ComponentViewerBase {
+    public lockRow(id: string): void {
+        this.handleLockInstanceById(id);
+    }
+
     public constructor(
         context: vscode.ExtensionContext,
         componentViewerTreeDataProvider: ComponentViewerTreeDataProvider,
@@ -150,7 +159,7 @@ describe('ComponentViewerBase', () => {
         provider = treeDataProviderFactory();
         tracker = trackerFactory();
         controller = createController(context, provider);
-        asMockedFunction(readComponentViewerState).mockReturnValue(undefined);
+        asMockedFunction(readProjectViewerState).mockReturnValue(undefined);
         // Extend registered commands for test class.
         const defaultMockedCommands = await vscode.commands.getCommands();
         asMockedFunction(vscode.commands.getCommands).mockResolvedValue([
@@ -165,13 +174,10 @@ describe('ComponentViewerBase', () => {
     const makeGuiNode = (id: string, children: ScvdGuiInterface[] = []): ScvdGuiInterface => ({
         isLocked: false,
         isRootInstance: false,
-        getGuiEntry: () => ({ name: id, value: undefined }),
         getGuiChildren: () => children,
         getGuiName: () => id,
         getGuiValue: () => undefined,
         getGuiId: () => id,
-        getGuiConditionResult: () => true,
-        getGuiLineInfo: () => undefined,
         hasGuiChildren: () => children.length > 0,
     });
 
@@ -187,10 +193,11 @@ describe('ComponentViewerBase', () => {
         expect(vscode.commands.registerCommand).toHaveBeenCalledWith('vscode-cmsis-debugger.testClass.expandAll', expect.any(Function));
         expect(vscode.commands.registerCommand).toHaveBeenCalledWith('vscode-cmsis-debugger.testClass.collapseAll', expect.any(Function));
         expect(vscode.commands.registerCommand).toHaveBeenCalledWith('vscode-cmsis-debugger.testClass.filterTree', expect.any(Function));
+        expect(vscode.commands.registerCommand).toHaveBeenCalledWith('vscode-cmsis-debugger.testClass.filterSuggestions', expect.any(Function));
         expect(vscode.commands.registerCommand).toHaveBeenCalledWith('vscode-cmsis-debugger.testClass.clearFilter', expect.any(Function));
         expect(vscode.commands.registerCommand).toHaveBeenCalledWith('vscode-cmsis-debugger.testClass.resetViewState', expect.any(Function));
-        // 1 webview registration + 11 commands + 8 tracker disposables
-        expect(context.subscriptions.length).toBe(20);
+        // 1 webview registration + 12 commands + 8 tracker disposables
+        expect(context.subscriptions.length).toBe(21);
     });
 
     it('should fail to activate the test class tree data provider if view is not correctly loaded', async () => {
@@ -558,20 +565,23 @@ describe('ComponentViewerBase', () => {
         expect(rootLocked.isRootInstance).toBe(true);
     });
 
-    it('toggles lock state for a node in an instance tree', () => {
-        const root = makeGuiNode('root', [makeGuiNode('child')]);
+    it('updates the lock-bearing last output of a multi-output instance', () => {
+        const first = makeGuiNode('s1/file/L1:StatementOut');
+        const root = makeGuiNode('s1/file/L2:StatementOut', [makeGuiNode('child')]);
         const inst = instanceFactory();
-        inst.getGuiTree = jest.fn<ScvdGuiInterface[] | undefined, []>(() => [root]);
+        inst.getGuiTree = jest.fn<ScvdGuiInterface[] | undefined, []>(() => [first, root]);
 
         (controller as unknown as { _instances: unknown[] })._instances = [{ componentViewerInstance: inst, lockState: false, sessionId: 's1', dirtyWhileLocked: false }];
 
-        const handleLockInstance = (controller as unknown as { handleLockInstance: (node: ScvdGuiInterface) => void }).handleLockInstance.bind(controller);
-        handleLockInstance(root);
+        inst.getInstanceKey.mockReturnValue('s1/file');
+        const toggle = () => controller.lockRow(root.getGuiId()!);
+        toggle();
         expect((controller as unknown as { _instances: Array<{ lockState: boolean }> })._instances[0].lockState).toBe(true);
         expect(root.isLocked).toBe(true);
+        expect(first.isLocked).toBe(false);
         expect(provider?.refresh).toHaveBeenCalled();
 
-        handleLockInstance(root);
+        toggle();
         expect((controller as unknown as { _instances: Array<{ lockState: boolean }> })._instances[0].lockState).toBe(false);
         expect(root.isLocked).toBe(false);
     });
@@ -630,8 +640,9 @@ describe('ComponentViewerBase', () => {
             .spyOn(controller as unknown as { schedulePendingUpdate: (reason: UpdateReason) => void }, 'schedulePendingUpdate')
             .mockImplementation(() => undefined);
 
-        const handleLockInstance = (controller as unknown as { handleLockInstance: (node: ScvdGuiInterface) => void }).handleLockInstance.bind(controller);
-        handleLockInstance(root);
+        inst.getInstanceKey.mockReturnValue('root');
+        const toggle = () => controller.lockRow('root/out');
+        toggle();
 
         expect(scheduleSpy).toHaveBeenCalledWith('unlockingInstance');
         expect((controller as unknown as { _instances: Array<{ dirtyWhileLocked: boolean }> })._instances[0].dirtyWhileLocked).toBe(false);
@@ -650,8 +661,9 @@ describe('ComponentViewerBase', () => {
             .spyOn(controller as unknown as { schedulePendingUpdate: (reason: UpdateReason) => void }, 'schedulePendingUpdate')
             .mockImplementation(() => undefined);
 
-        const handleLockInstance = (controller as unknown as { handleLockInstance: (node: ScvdGuiInterface) => void }).handleLockInstance.bind(controller);
-        handleLockInstance(root);
+        inst.getInstanceKey.mockReturnValue('root');
+        const toggle = () => controller.lockRow('root/out');
+        toggle();
 
         expect(scheduleSpy).not.toHaveBeenCalled();
     });
@@ -679,7 +691,7 @@ describe('ComponentViewerBase', () => {
         expect(componentViewerLogger.info).toHaveBeenCalledWith('Test Class: Auto refresh disabled');
     });
 
-    it('filterTree command opens input box and applies filter live after 3 chars', async () => {
+    it('previews text filters on every edit', async () => {
         await controller.activate(tracker as unknown as GDBTargetDebugTracker);
 
         const registerCommandMock = asMockedFunction(vscode.commands.registerCommand);
@@ -695,18 +707,16 @@ describe('ComponentViewerBase', () => {
         expect(inputBox).toBeDefined();
         expect(inputBox.show).toHaveBeenCalled();
 
-        // Simulate typing 3 chars — should apply filter
         const onChangeHandler = inputBox._handlers.onDidChangeValue[0];
         inputBox.value = 'abc';
         onChangeHandler('abc');
-        expect(provider.setFilter).toHaveBeenCalledWith('abc');
+        expect(provider.setFilter).toHaveBeenCalledWith({ kind: 'text', text: 'abc' });
         expect(vscode.commands.executeCommand).toHaveBeenCalledWith('setContext', 'testClass.filterActive', true);
 
-        // Simulate typing less than 3 chars — should still apply filter
         jest.clearAllMocks();
         inputBox.value = 'ab';
         onChangeHandler('ab');
-        expect(provider.setFilter).toHaveBeenCalledWith('ab');
+        expect(provider.setFilter).toHaveBeenCalledWith({ kind: 'text', text: 'ab' });
 
         // Simulate clearing the input — should clear filter
         jest.clearAllMocks();
@@ -716,7 +726,7 @@ describe('ComponentViewerBase', () => {
         expect(vscode.commands.executeCommand).toHaveBeenCalledWith('setContext', 'testClass.filterActive', false);
     });
 
-    it('filterTree command debounces saving filter state', async () => {
+    it('persists no preview while the filter dialog is being edited', async () => {
         jest.useFakeTimers();
         try {
             const saveSpy = jest.spyOn(controller as unknown as { saveCurrentState: () => Promise<void> }, 'saveCurrentState').mockResolvedValue(undefined);
@@ -732,7 +742,7 @@ describe('ComponentViewerBase', () => {
             expect(saveSpy).not.toHaveBeenCalled();
 
             jest.advanceTimersByTime(1000);
-            expect(saveSpy).toHaveBeenCalled();
+            expect(saveSpy).not.toHaveBeenCalled();
         } finally {
             jest.useRealTimers();
         }
@@ -749,10 +759,9 @@ describe('ComponentViewerBase', () => {
         const inputBox = asMockedFunction(vscode.window.createInputBox).mock.results[0]?.value;
         const onAcceptHandler = inputBox._handlers.onDidAccept[0];
 
-        // Accept with short value (< 3 chars) still applies filter
         inputBox.value = 'ab';
         onAcceptHandler();
-        expect(provider.setFilter).toHaveBeenCalledWith('ab');
+        expect(provider.setFilter).toHaveBeenCalledWith({ kind: 'text', text: 'ab' });
         expect(inputBox.hide).toHaveBeenCalled();
     });
 
@@ -788,28 +797,228 @@ describe('ComponentViewerBase', () => {
         expect(inputBox.dispose).toHaveBeenCalled();
     });
 
-    it('filterTree command restores previous filter when hidden without accepting', async () => {
-        (provider as unknown as { filterPattern: string }).filterPattern = 'previous';
-        const saveSpy = jest.spyOn(controller as unknown as { saveCurrentState: () => Promise<void> }, 'saveCurrentState').mockResolvedValue(undefined);
+    it('enters label and value in the same filter input and preserves the text draft', () => {
+        const filterTree = (controller as unknown as { handleFilterTree: () => void }).handleFilterTree.bind(controller);
+        filterTree();
+        const input = asMockedFunction(vscode.window.createInputBox).mock.results[0]?.value;
+        const [triggerButton] = input._handlers.onDidTriggerButton;
+        const [accept] = input._handlers.onDidAccept;
+        expect(input.buttons[0].tooltip).toBe('Switch to Label and Value Filter');
+        input.value = 'En 1';
+        triggerButton(input.buttons[0]);
+        expect(input.valueSelection).toEqual([0, 0]);
+        expect(input.buttons[0].tooltip).toBe('Switch to Text Filter');
+        expect(input.value).toBe('');
+
+        input.value = 'Status';
+        accept();
+        expect(input.hide).not.toHaveBeenCalled();
+        expect(input.buttons[1].tooltip).toBe('Switch to Text Filter');
+        input.value = 'Mode = A';
+        triggerButton(vscode.QuickInputButtons.Back);
+        expect(input.valueSelection).toEqual([6, 6]);
+        expect(input.value).toBe('Status');
+        expect(input.buttons[0].tooltip).toBe('Switch to Text Filter');
+        triggerButton(input.buttons[0]);
+        expect(input.valueSelection).toEqual([4, 4]);
+        expect(input.buttons[0].tooltip).toBe('Switch to Label and Value Filter');
+        expect(input.value).toBe('En 1');
+
+        triggerButton(input.buttons[0]);
+        accept();
+        expect(input.value).toBe('Mode = A');
+        accept();
+        expect(provider.setFilter).toHaveBeenCalledWith({ kind: 'field', label: 'Status', value: 'Mode = A' });
+        expect(input.hide).toHaveBeenCalledTimes(1);
+    });
+
+    function openFilterTree() {
+        const command = jest.mocked(vscode.commands.registerCommand).mock.calls
+            .find(([id]) => id === 'vscode-cmsis-debugger.testClass.filterTree');
+        expect(command).toBeDefined();
+        command?.[1]();
+        return asMockedFunction(vscode.window.createInputBox).mock.results.at(-1)?.value;
+    }
+
+    describe('editing an active field filter', () => {
+        const field = { kind: 'field', label: 'Pending', value: '1' } as const;
+        const pending = { ...makeGuiNode('Pending'), getGuiValue: () => '1' };
+        const dma = makeGuiNode('DMA');
+
+        beforeEach(async () => {
+            provider = new ComponentViewerTreeDataProvider();
+            controller = createController(context, provider);
+            await controller.activate(tracker as unknown as GDBTargetDebugTracker);
+            provider.setRoots([pending, dma]);
+            provider.setFilter(field);
+        });
+
+        it('reopens both field steps and replaces the field with the confirmed text', () => {
+            const input = openFilterTree();
+            expect(input.buttons[0].toggle.checked).toBe(true);
+            expect(input.value).toBe('Pending');
+            input._handlers.onDidAccept[0]();
+            expect(input.value).toBe('1');
+            input._handlers.onDidTriggerButton[0](input.buttons[1]);
+            expect(input.value).toBe('');
+            input.value = 'DMA';
+            input._handlers.onDidChangeValue[0](input.value);
+            expect(provider.filter).toEqual(field);
+            expect(provider.getChildren()).toEqual([pending]);
+
+            input._handlers.onDidAccept[0]();
+            input._handlers.onDidHide[0]();
+            expect(provider.filter).toEqual({ kind: 'text', text: 'DMA' });
+            expect(provider.getChildren()).toEqual([dma]);
+            const reopened = openFilterTree();
+            expect(reopened.buttons[0].toggle.checked).toBe(false);
+            expect(reopened.value).toBe('DMA');
+        });
+
+        it('keeps the original field when the text draft is cancelled', () => {
+            const input = openFilterTree();
+            input._handlers.onDidTriggerButton[0](input.buttons[0]);
+            input.value = 'DMA';
+            input._handlers.onDidChangeValue[0](input.value);
+            input._handlers.onDidHide[0]();
+            expect(provider.filter).toEqual(field);
+            expect(openFilterTree().value).toBe('Pending');
+        });
+
+        it('clears the field when an empty text draft is confirmed', () => {
+            const input = openFilterTree();
+            input._handlers.onDidTriggerButton[0](input.buttons[0]);
+            expect(provider.filter).toEqual(field);
+            input._handlers.onDidAccept[0]();
+            expect(provider.filter).toBeUndefined();
+            expect(provider.getChildren()).toEqual([pending, dma]);
+        });
+    });
+
+    it.each([false, true])('Escape preserves filtered branch states (with live edits: %s)', async edit => {
+        provider = new ComponentViewerTreeDataProvider();
+        controller = createController(context, provider);
+        const branch = makeGuiNode('branch', [makeGuiNode('match1'), makeGuiNode('other')]);
+        const closed = makeGuiNode('closed', [makeGuiNode('match2')]);
+        provider.setRoots([branch, closed]);
+        provider.setFilter({ kind: 'text', text: 'match' });
+        provider.toggleById('branch');
+        provider.toggleById('closed'); // Show all
+        provider.toggleById('closed'); // Close
         await controller.activate(tracker as unknown as GDBTargetDebugTracker);
 
-        const registerCommandMock = asMockedFunction(vscode.commands.registerCommand);
-        const filterHandler = registerCommandMock.mock.calls.find(([command]) => command === 'vscode-cmsis-debugger.testClass.filterTree')?.[1] as
-            | (() => void)
-            | undefined;
-        filterHandler?.();
-        const inputBox = asMockedFunction(vscode.window.createInputBox).mock.results[0]?.value;
+        const inputBox = openFilterTree();
         const onChangeHandler = inputBox._handlers.onDidChangeValue[0];
         const onHideHandler = inputBox._handlers.onDidHide[0];
 
-        onChangeHandler('changed');
-        expect(provider.setFilter).toHaveBeenCalledWith('changed');
+        if (edit) {
+            onChangeHandler('');
+            onChangeHandler('other');
+            expect(provider.filter).toEqual({ kind: 'text', text: 'other' });
+        }
 
         onHideHandler();
 
-        expect(provider.setFilter).toHaveBeenCalledWith('previous');
-        expect(vscode.commands.executeCommand).toHaveBeenCalledWith('setContext', 'testClass.filterActive', true);
-        expect(saveSpy).toHaveBeenCalled();
+        expect(provider.filter).toEqual({ kind: 'text', text: 'match' });
+        expect(provider.isShowingAllChildrenDuringFilter(branch)).toBe(true);
+        expect(provider.isExpanded(closed)).toBe(false);
+        provider.setFilter(undefined);
+        expect(provider.isExpanded(branch)).toBe(false);
+    });
+
+    async function openFilterSuggestions(row: ScvdGuiInterface): Promise<void> {
+        await controller.activate(tracker as unknown as GDBTargetDebugTracker);
+        const menu = jest.spyOn(ComponentViewerWebviewProvider.prototype, 'takeMenu').mockImplementation((invocation, id) =>
+            invocation === 'clicked' && id === row.getGuiId() ? row : undefined);
+        const handler = jest.mocked(vscode.commands.registerCommand).mock.calls
+            .find(([command]) => command === 'vscode-cmsis-debugger.testClass.filterSuggestions')?.[1];
+        try {
+            await handler?.({ rowId: row.getGuiId(), invocation: 'clicked' });
+        } finally {
+            menu.mockRestore();
+        }
+    }
+
+    it('shows native separators for the clicked row and its children in the filter picker', async () => {
+        const child = { ...makeGuiNode('Enable'), getGuiValue: () => '1' };
+        const row = { ...makeGuiNode('IRQ', [child]), getGuiValue: () => 'En 1' };
+        await openFilterSuggestions(row);
+
+        expect(vscode.window.showQuickPick).toHaveBeenCalledWith([
+            { label: 'Selected Row Values', kind: vscode.QuickPickItemKind.Separator },
+            expect.objectContaining({ label: 'En 1' }),
+            { label: 'Children', kind: vscode.QuickPickItemKind.Separator },
+            expect.objectContaining({ label: 'Enable = 1' }),
+        ], expect.anything());
+    });
+
+    it('opens the full picker on request and prefills a field from beyond the 15-child preview', async () => {
+        const fields = Array.from({ length: 16 }, (_, index) => ({
+            ...makeGuiNode('Field ' + index), getGuiValue: () => String(index),
+        }));
+        const pick = jest.mocked(vscode.window.showQuickPick);
+        pick.mockImplementationOnce(async items => {
+            const preview = await items;
+            expect(preview.filter(item => 'filter' in item)).toHaveLength(15);
+            expect(preview.some(item => item.label === 'Field 15 = 15')).toBe(false);
+            return preview.find(item => item.label === 'Search all child suggestions…');
+        }).mockImplementationOnce(async items => (await items).find(item => item.label === 'Field 15 = 15'));
+
+        await openFilterSuggestions(makeGuiNode('IRQ', fields));
+        expect(pick).toHaveBeenCalledTimes(2);
+        const input = asMockedFunction(vscode.window.createInputBox).mock.results[0].value;
+        expect(input.value).toBe('Field 15');
+        input._handlers.onDidAccept[0]();
+        expect(input.value).toBe('15');
+        expect(provider.setFilter).not.toHaveBeenCalled();
+        input._handlers.onDidAccept[0]();
+        expect(provider.setFilter).toHaveBeenCalledWith({ kind: 'field', label: 'Field 15', value: '15' });
+    });
+
+    async function selectFilterSuggestion(label: string): Promise<void> {
+        const child = { ...makeGuiNode('Status'), getGuiValue: () => 'Mode = A' };
+        const row = { ...makeGuiNode('IRQ', [child]), getGuiValue: () => 'En 1' };
+        jest.mocked(vscode.window.showQuickPick).mockImplementationOnce(async items =>
+            (await items).find(item => item.label === label));
+        await openFilterSuggestions(row);
+    }
+
+    it('edits a suggested text filter and applies it only on Enter', async () => {
+        await selectFilterSuggestion('En 1');
+        const input = asMockedFunction(vscode.window.createInputBox).mock.results[0].value;
+        expect(input.value).toBe('En 1');
+        input.value = 'En 0';
+        input._handlers.onDidChangeValue[0](input.value);
+        expect(provider.setFilter).not.toHaveBeenCalled();
+        input._handlers.onDidAccept[0]();
+        expect(provider.setFilter).toHaveBeenCalledWith({ kind: 'text', text: 'En 0' });
+    });
+
+    it('prefills the label and then the literal value before applying the edited field filter', async () => {
+        await selectFilterSuggestion('Status = Mode = A');
+        const input = asMockedFunction(vscode.window.createInputBox).mock.results[0].value;
+        expect(input.buttons[0].toggle.checked).toBe(true);
+        expect(input.title).toBe('Filter Tree — Label');
+        expect(input.step).toBe(1);
+        expect(input.totalSteps).toBe(2);
+        expect(input.value).toBe('Status');
+        input.value = 'State';
+        input._handlers.onDidAccept[0]();
+        expect(input.value).toBe('Mode = A');
+        expect(input.title).toBe('Filter Tree — Value');
+        expect(input.step).toBe(2);
+        expect(provider.setFilter).not.toHaveBeenCalled();
+        input.value = 'Mode = B';
+        input._handlers.onDidAccept[0]();
+        expect(provider.setFilter).toHaveBeenCalledWith({ kind: 'field', label: 'State', value: 'Mode = B' });
+    });
+
+    it.each(['En 1', 'Status = Mode = A'])('discards the suggestion %s on Escape', async label => {
+        await selectFilterSuggestion(label);
+        const input = asMockedFunction(vscode.window.createInputBox).mock.results[0].value;
+        input._handlers.onDidHide[0]();
+        expect(provider.setFilter).not.toHaveBeenCalled();
+        expect(input.dispose).toHaveBeenCalled();
     });
 
     it('clearFilter command clears filter and resets context', async () => {
@@ -840,26 +1049,14 @@ describe('ComponentViewerBase', () => {
         await unlockHandler?.(root);
     });
 
-    it('skips lock operations when gui trees are missing', () => {
-        const instMissingTree = instanceFactory();
-        instMissingTree.getGuiTree = jest.fn<ScvdGuiInterface[] | undefined, []>(() => undefined);
-        (controller as unknown as { _instances: unknown[] })._instances = [{ componentViewerInstance: instMissingTree, lockState: false, sessionId: 's1', dirtyWhileLocked: false }];
-
-        const handleLockInstance = (controller as unknown as { handleLockInstance: (node: ScvdGuiInterface) => void }).handleLockInstance.bind(controller);
-        handleLockInstance(makeGuiNode('root'));
-        expect(provider.refresh).not.toHaveBeenCalled();
-    });
-
     it('returns early when gui tree disappears after toggling lock', () => {
-        const root = makeGuiNode('root');
         const inst = instanceFactory();
-        inst.getGuiTree = jest.fn<ScvdGuiInterface[] | undefined, []>()
-            .mockReturnValueOnce([root])
-            .mockReturnValueOnce(undefined);
+        inst.getGuiTree.mockReturnValue(undefined);
         (controller as unknown as { _instances: unknown[] })._instances = [{ componentViewerInstance: inst, lockState: false, sessionId: 's1', dirtyWhileLocked: false }];
 
-        const handleLockInstance = (controller as unknown as { handleLockInstance: (node: ScvdGuiInterface) => void }).handleLockInstance.bind(controller);
-        handleLockInstance(root);
+        inst.getInstanceKey.mockReturnValue('root');
+        const toggle = () => controller.lockRow('root/out');
+        toggle();
 
         expect(provider.refresh).not.toHaveBeenCalled();
     });
@@ -1019,19 +1216,6 @@ describe('ComponentViewerBase', () => {
 
     });
 
-    it('handles expand/collapse via toggleById on the tree data provider', async () => {
-        await controller.activate(tracker as unknown as GDBTargetDebugTracker);
-
-        // toggleById is how the webview provider triggers expand/collapse
-        const toggleByIdSpy = jest.spyOn(provider, 'toggleById');
-
-        provider.toggleById('element', true);
-        expect(toggleByIdSpy).toHaveBeenCalledWith('element', true);
-
-        provider.toggleById('element', false);
-        expect(toggleByIdSpy).toHaveBeenCalledWith('element', false);
-    });
-
     it('expandAll command force-expands all elements', async () => {
         await controller.activate(tracker as unknown as GDBTargetDebugTracker);
 
@@ -1066,11 +1250,12 @@ describe('ComponentViewerBase', () => {
 
     it('webviewProvider onToggle callback calls toggleById on the tree data provider', async () => {
         await controller.activate(tracker as unknown as GDBTargetDebugTracker);
-        const webviewProvider = (controller as unknown as { _webviewProvider: { onToggle: ((id: string, expanded: boolean) => void) | undefined } })._webviewProvider;
+        const webviewProvider = (controller as unknown as { _webviewProvider: { onToggle: ((id: string) => void) | undefined } })._webviewProvider;
         expect(webviewProvider).toBeDefined();
+        jest.spyOn(provider, 'getNode').mockReturnValue(makeGuiNode('node-1'));
         const toggleSpy = jest.spyOn(provider, 'toggleById');
-        webviewProvider!.onToggle?.('node-1', true);
-        expect(toggleSpy).toHaveBeenCalledWith('node-1', true);
+        webviewProvider!.onToggle?.('node-1');
+        expect(toggleSpy).toHaveBeenCalledWith('node-1');
     });
 
     it('webviewProvider onLock callback delegates to handleLockInstanceById', async () => {
@@ -1150,25 +1335,6 @@ describe('ComponentViewerBase', () => {
             jest.restoreAllMocks();
         });
 
-        it('restorePeriodicUpdateAndFilter resets to defaults before applying saved state (prevents session state leaking)', async () => {
-            (controller as unknown as { _refreshTimerEnabled: boolean })._refreshTimerEnabled = false;
-            jest.spyOn(vscode.workspace, 'getConfiguration').mockReturnValue({
-                inspect: jest.fn().mockReturnValue({ globalValue: {}, workspaceValue: {} }),
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            } as any);
-
-            const session = debugSessionFactory('s1');
-            const restoreState = (controller as unknown as {
-                restorePeriodicUpdateAndFilter: (s: Session) => Promise<void>;
-            }).restorePeriodicUpdateAndFilter.bind(controller);
-            await restoreState(session);
-
-            expect((controller as unknown as { _refreshTimerEnabled: boolean })._refreshTimerEnabled).toBe(true);
-            expect(vscode.commands.executeCommand).toHaveBeenCalledWith('setContext', 'testClass.periodicUpdateEnabled', true);
-            expect(provider.setFilter).toHaveBeenCalledWith(undefined, false);
-            expect(vscode.commands.executeCommand).toHaveBeenCalledWith('setContext', 'testClass.filterActive', false);
-        });
-
         it('updates running target access context only when the active session changes', async () => {
             const executeCommandSpy = jest.spyOn(vscode.commands, 'executeCommand').mockResolvedValue(undefined);
             await controller.activate(tracker as unknown as GDBTargetDebugTracker);
@@ -1191,27 +1357,88 @@ describe('ComponentViewerBase', () => {
             expect(executeCommandSpy).toHaveBeenCalledWith('setContext', 'testClass.canAccessWhileRunning', false);
         });
 
-        it('restorePeriodicUpdateAndFilter restores periodicUpdateEnabled and filter from workspace settings', async () => {
-            asMockedFunction(readComponentViewerState).mockReturnValue({
-                periodicUpdateEnabled: false,
-                filterPattern: 'word',
-            });
-            asMockedFunction(readComponentViewerState).mockReturnValue({
-                periodicUpdateEnabled: false,
-                filterPattern: 'word',
-            });
-            const session = debugSessionFactory('s1');
-            const restoreState = (controller as unknown as {
-                restorePeriodicUpdateAndFilter: (s: Session) => Promise<void>;
-            }).restorePeriodicUpdateAndFilter.bind(controller);
-            await restoreState(session);
+        it('restores a confirmed field after restarting and keeps a cleared filter after a stale session stops', async () => {
+            const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'cmsis-view-session-'));
+            const target = { solution: path.join(directory, 'Demo.csolution.yml'), target: 'Board', processor: 'Core0' };
+            // The solution is a fresh file within the temporary test directory.
+            // eslint-disable-next-line security/detect-non-literal-fs-filename
+            await fs.writeFile(target.solution, '');
+            const resolve = jest.spyOn(stateTargets, 'resolveStateTarget').mockResolvedValue(target);
+            asMockedFunction(readProjectViewerState).mockReturnValue({ filterPattern: 'legacy' });
+            provider = new ComponentViewerTreeDataProvider();
+            controller = createController(context, provider);
+            const first = debugSessionFactory('first');
+            const stale = debugSessionFactory('stale');
+            try {
+                await controller.activate(tracker as unknown as GDBTargetDebugTracker);
+                await tracker.callbacks.activeSession?.(stale);
+                await tracker.callbacks.activeSession?.(first);
+                expect(provider.filter).toEqual({ kind: 'text', text: 'legacy' });
+                const input = openFilterTree();
+                input._handlers.onDidTriggerButton[0](input.buttons[0]);
+                input.value = 'Enable';
+                input._handlers.onDidAccept[0]();
+                input.value = '1';
+                input._handlers.onDidAccept[0]();
+                input._handlers.onDidHide[0]();
+                await tracker.callbacks.activeSession?.(debugSessionFactory('restart'));
+                expect(provider.filter).toEqual({ kind: 'field', label: 'Enable', value: '1' });
+                const clear = jest.mocked(vscode.commands.registerCommand).mock.calls
+                    .find(([id]) => id.endsWith('.clearFilter'))?.[1];
+                expect(clear).toBeDefined();
+                await clear?.();
+                await tracker.callbacks.willStop?.(stale);
+                await tracker.callbacks.activeSession?.(debugSessionFactory('renamed'));
+                expect(provider.filter).toBeUndefined();
+                const saved = await readViewState(target, 'testClass');
+                expect(saved?.branches).toBeDefined();
+                expect(saved?.branches?.filter).toBeUndefined();
+            } finally {
+                resolve.mockRestore();
+                await fs.rm(directory, { recursive: true, force: true });
+            }
+        });
 
-            expect(readComponentViewerState).toHaveBeenCalledWith('testClass', 's1');
-            expect(readComponentViewerState).toHaveBeenCalledWith('testClass', 's1');
+        it('keeps edits on their original session and ignores a late initial load', async () => {
+            const first = debugSessionFactory('first');
+            const second = debugSessionFactory('second');
+            const late = debugSessionFactory('late');
+            let finishLoad: (() => void) | undefined;
+            late.getConfigStateKey = () => new Promise(resolve => { finishLoad = () => resolve('late'); });
+            asMockedFunction(readProjectViewerState).mockImplementation((_view, key) => ({ filterPattern: key }));
+            await controller.activate(tracker as unknown as GDBTargetDebugTracker);
+            const delayed = tracker.callbacks.activeSession?.(late);
+            await tracker.callbacks.activeSession?.(first);
+            const disable = asMockedFunction(vscode.commands.registerCommand).mock.calls
+                .find(([id]) => id.endsWith('.disablePeriodicUpdate'))?.[1];
+            expect(disable).toBeDefined();
+            await disable?.();
+            await tracker.callbacks.activeSession?.(second);
+            finishLoad?.();
+            await delayed;
+            expect(provider.restoreState).toHaveBeenLastCalledWith(expect.objectContaining({
+                branches: expect.objectContaining({ filter: { kind: 'text', text: 'second' } }),
+            }));
+            await tracker.callbacks.activeSession?.(first);
+            expect(provider.restoreState).toHaveBeenLastCalledWith(expect.objectContaining({
+                periodic: false, branches: expect.objectContaining({ filter: { kind: 'text', text: 'first' } }),
+            }));
+            expect(readProjectViewerState).toHaveBeenCalledTimes(3);
+        });
+
+        it('seeds a session from project-local viewer settings', async () => {
+            asMockedFunction(readProjectViewerState).mockReturnValue({
+                periodicUpdateEnabled: false,
+                filterPattern: 'word',
+            });
+            await controller.activate(tracker as unknown as GDBTargetDebugTracker);
+            const session = debugSessionFactory('s1');
+            await tracker.callbacks.activeSession?.(session);
+
+            expect(readProjectViewerState).toHaveBeenCalledWith('testClass', 's1', undefined);
             expect((controller as unknown as { _refreshTimerEnabled: boolean })._refreshTimerEnabled).toBe(false);
             expect(vscode.commands.executeCommand).toHaveBeenCalledWith('setContext', 'testClass.periodicUpdateEnabled', false);
-            expect(provider.setFilter).toHaveBeenCalledWith('word');
-            expect(provider.setFilter).toHaveBeenCalledWith('word');
+            expect(provider.restoreState).toHaveBeenCalledWith(expect.objectContaining({ branches: expect.objectContaining({ filter: { kind: 'text', text: 'word' } }) }));
             expect(vscode.commands.executeCommand).toHaveBeenCalledWith('setContext', 'testClass.filterActive', true);
         });
 
@@ -1227,8 +1454,7 @@ describe('ComponentViewerBase', () => {
             expect(clearComponentViewerState).toHaveBeenCalledWith('testClass');
             expect((controller as unknown as { _refreshTimerEnabled: boolean })._refreshTimerEnabled).toBe(true);
             expect(vscode.commands.executeCommand).toHaveBeenCalledWith('setContext', 'testClass.periodicUpdateEnabled', true);
-            expect(provider.setFilter).toHaveBeenCalledWith(undefined);
-            expect(provider.collapseAllElements).not.toHaveBeenCalled();
+            expect(provider.restoreState).toHaveBeenCalledWith({});
             expect(vscode.commands.executeCommand).toHaveBeenCalledWith('setContext', 'testClass.filterActive', false);
         });
 
@@ -1250,16 +1476,15 @@ describe('ComponentViewerBase', () => {
             expect(rootNode.isLocked).toBe(false);
         });
 
-        it('saveCurrentState writes the active session state', async () => {
-            (controller as unknown as { _activeSession: Session })._activeSession = {
-                session: { id: 's1', configuration: { name: 's1' } },
-                getConfigStateKey: async () => 'My-Target::Debug',
-            } as unknown as Session;
-            (provider as unknown as { filterPattern: string }).filterPattern = 'word';
-            (controller as unknown as { _refreshTimerEnabled: boolean })._refreshTimerEnabled = false;
-            await (controller as unknown as { saveCurrentState: () => Promise<void> }).saveCurrentState();
-
-            expect(writeComponentViewerState).toHaveBeenCalledWith('testClass', 'My-Target::Debug', false, 'word');
+        it('keeps edits in a session without an identifiable project', async () => {
+            await controller.activate(tracker as unknown as GDBTargetDebugTracker);
+            const session = debugSessionFactory('memory');
+            await tracker.callbacks.activeSession?.(session);
+            const view = controller as unknown as { saveCurrentState: (patch: { periodic: boolean }) => Promise<void> };
+            await view.saveCurrentState({ periodic: false });
+            await tracker.callbacks.activeSession?.(undefined);
+            await tracker.callbacks.activeSession?.(session);
+            expect(vscode.commands.executeCommand).toHaveBeenCalledWith('setContext', 'testClass.periodicUpdateEnabled', false);
         });
     });
 

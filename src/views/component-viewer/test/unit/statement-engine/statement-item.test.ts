@@ -81,8 +81,7 @@ describe('StatementItem', () => {
         expect(child.getGuiName()).toBe('PrintName');
         expect(child.getGuiValue()).toBe('PrintValue');
         expect(child.info).toBe('Item description');
-        expect(child.children.every(guiChild => !guiChild.isPrint)).toBe(true);
-        expect(child.children.length).toBe(1);
+        expect(getOnlyChild(child).getGuiName()).toBe('OutChild');
     });
 
     it('keeps empty items without gui name', async () => {

@@ -112,8 +112,6 @@ describe('ScvdNode', () => {
 
         await expect(node.getGuiName()).resolves.toBe('Name');
         await expect(node.getGuiValue()).resolves.toBeUndefined();
-        expect(node.getGuiConditionResult()).toBe(true);
-        expect(node.getGuiLineInfo()).toContain('Tag');
     });
 
     it('formats GUI values for numbers and strings', async () => {

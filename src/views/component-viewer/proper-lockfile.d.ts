@@ -15,20 +15,10 @@
  */
 // generated with AI
 
-/**
- * Re-export the shared tree-table protocol types so that extension-host code
- * can import them with a short project-local path.
- *
- * The canonical definitions live in `src/webviews/tree-table/src/types.ts`.
- */
-
-export type {
-    FlatRow,
-    TreeTableFeatures,
-    TreeTableUpdateMessage,
-    HostToWebviewMessage,
-    ToggleMessage,
-    LockMessage,
-    ReadyMessage,
-    WebviewToHostMessage,
-} from '../../../webviews/tree-table/src/types';
+declare module 'proper-lockfile' {
+    export function lock(file: string, options: {
+        realpath: boolean;
+        onCompromised: (error: Error) => void;
+        retries: { retries: number; minTimeout: number; maxTimeout: number };
+    }): Promise<() => Promise<void>>;
+}

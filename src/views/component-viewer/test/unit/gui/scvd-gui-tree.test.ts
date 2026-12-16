@@ -19,47 +19,66 @@
  * Unit test for ScvdGuiTree basic storage behavior.
  */
 
-import { ScvdGuiTree } from '../../../scvd-gui-tree';
+import { ComponentViewerTreeDataProvider } from '../../../component-viewer-tree-view';
+import { ScvdGuiTree, ScvdRowIdentity } from '../../../scvd-gui-tree';
 
 describe('ScvdGuiTree', () => {
-    it('adds children and links parents', () => {
+    it('assigns legacy IDs only to the immediate children of the instance root', () => {
         const root = new ScvdGuiTree(undefined);
         root.setId('file');
-        const child = root.createChild('child', 'L1:Test');
-        const grand = child.createChild('grand', 'L2:Test');
+        const child = root.createChild('L1:Test');
+        const grand = child.createChild();
 
         expect(root.children).toEqual([child]);
-        expect(child.parent).toBe(root);
         expect(child.children).toEqual([grand]);
-        expect(grand.parent).toBe(child);
         expect(child.getGuiId()).toBe('file/L1:Test');
-        expect(grand.getGuiId()).toBe('file/L1:Test/L2:Test');
+        expect(grand.getGuiId()).toBeUndefined();
     });
 
-    it('uses key when no id segment base is provided', () => {
-        const root = new ScvdGuiTree(undefined);
-        root.setId('file');
-
-        const child = root.createChild('child');
-
-        expect(child.getGuiId()).toBe('file/child');
+    it('pins the numbered label path across pruning, reordering and hash collisions', () => {
+        const provider = new ComponentViewerTreeDataProvider();
+        const registry = new ScvdRowIdentity(() => 'same-hash');
+        const build = (labels: string[]) => {
+            const internal = new ScvdGuiTree(undefined);
+            internal.setId('session/file');
+            const root = internal.createChild('L1:StatementOut');
+            root.setGuiName('Output');
+            const pruned = root.createChild();
+            pruned.setGuiName('DMA');
+            root.removeChild(pruned);
+            for (const label of labels) {
+                const row = root.createChild();
+                row.setGuiName(label);
+                row.createChild().setGuiName('Enable');
+            }
+            registry.assign(internal.children, 'file');
+            expect(root.getGuiId()).toBe('session/file/L1:StatementOut');
+            return root;
+        };
+        const before = build(['DMA', 'DMA', 'DMA_1', 'Timer', 'D/M']);
+        provider.setRoots([before]);
+        provider.togglePin(before.children[1].children[0]);
+        const after = build(['Timer', 'D/M', 'DMA', 'DMA', 'DMA_1']);
+        provider.setRoots([after]);
+        expect(new Set(after.children.map(row => row.getGuiId())).size).toBe(5);
+        expect(after.children[3].children[0].getGuiId()).toBe(before.children[1].children[0].getGuiId());
+        expect(after.children[3].children[0].isPinned).toBe(true);
+        expect(after.children[2].children[0].isPinned).toBeUndefined();
+        expect(after.children[0].getGuiId()).toBe(before.children[3].getGuiId());
+        const missing = build(['Timer']);
+        provider.setRoots([missing]);
+        expect(missing.children[0].children[0].isPinned).toBeUndefined();
     });
 
-    it('detaches and clears children', () => {
+    it('retains the legacy occurrence of another output when the first detaches', () => {
         const root = new ScvdGuiTree(undefined);
         root.setId('file');
-        const child = root.createChild('child', 'L1:Test');
-        const sibling = root.createChild('sibling', 'L1:Test');
+        const child = root.createChild('L1:Test');
+        const sibling = root.createChild('L1:Test');
 
-        child.detach();
+        root.removeChild(child);
         expect(root.children).toEqual([sibling]);
-        expect(child.parent).toBeUndefined();
         expect(sibling.getGuiId()).toBe('file/L1:Test-1');
-
-        root.clear();
-        expect(root.children).toEqual([]);
-        const reset = root.createChild('child', 'L1:Test');
-        expect(reset.getGuiId()).toBe('file/L1:Test');
     });
 
     it('exposes GUI getters and setters', () => {
@@ -67,28 +86,11 @@ describe('ScvdGuiTree', () => {
         node.setId('file');
         node.setGuiName('Name');
         node.setGuiValue('Value');
-        node.setGuiLineInfo('Line');
-        node.isPrint = true;
 
         expect(node.getGuiName()).toBe('Name');
         expect(node.getGuiValue()).toBe('Value');
         expect(node.getGuiId()).toBe('file');
-        expect(node.getGuiEntry()).toEqual({ name: 'Name', value: 'Value' });
         expect(node.getGuiChildren()).toEqual([]);
-        expect(node.getGuiConditionResult()).toBe(true);
-        expect(node.getGuiLineInfo()).toBe('Line');
-        expect(node.isPrint).toBe(true);
         expect(node.hasGuiChildren()).toBe(false);
-    });
-
-    it('handles root detach and private name setter', () => {
-        const root = new ScvdGuiTree(undefined);
-        root.detach();
-        expect(root.parent).toBeUndefined();
-
-        // Access the private setter to cover the assignment path.
-        // @ts-expect-error testing private setter
-        root.name = 'Hidden';
-        expect(root.getGuiName()).toBe('Hidden');
     });
 });

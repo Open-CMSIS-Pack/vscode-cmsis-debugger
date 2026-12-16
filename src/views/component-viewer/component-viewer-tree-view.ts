@@ -16,141 +16,187 @@
 
 
 import * as vscode from 'vscode';
+import { ComponentViewerFilter, matchesFilter } from './component-viewer-filter';
 import { ScvdGuiInterface } from './model/scvd-gui-interface';
+import type { BranchState, ViewerState } from './component-view-state';
 import { perf } from './stats-config';
 
 
-export class ComponentViewerTreeDataProvider implements vscode.TreeDataProvider<ScvdGuiInterface> {
-    private readonly _onDidChangeTreeData = new vscode.EventEmitter<ScvdGuiInterface | void>();
+export class ComponentViewerTreeDataProvider {
+    private readonly _onDidChangeTreeData = new vscode.EventEmitter<void>();
     public readonly onDidChangeTreeData = this._onDidChangeTreeData.event;
     private _roots: ScvdGuiInterface[] = [];
     private _expandedIds = new Set<string>();
+    private _pinsOnlyIds = new Set<string>();
+    private _nodesById = new Map<string, ScvdGuiInterface>();
+    private readonly idsByStateKey = new Map<string, string>();
     private readonly _parentById: Map<string, ScvdGuiInterface> = new Map();
-    private _filterPattern: string | undefined;
-    private _lowercaseFilterPattern: string | undefined;
-    private _idGeneration: number = 0;
+    private _filter: ComponentViewerFilter | undefined;
+    private _pinPaths = new WeakSet<ScvdGuiInterface>();
+    private _filterPaths = new WeakSet<ScvdGuiInterface>();
     private _savedExpandedIds: Set<string> | undefined;
     private _collapsedDuringFilter = new Set<string>();
+    private _showAllChildrenDuringFilter = new Set<string>();
     private _filterAutoExpandSuppressed = false;
 
-    constructor () {
+    public get filter(): ComponentViewerFilter | undefined {
+        return this._filter;
     }
 
-    public get filterPattern(): string | undefined {
-        return this._filterPattern;
+    private savedKey(id: string): string | undefined {
+        return this._nodesById.get(id)?.stateKey;
     }
 
-    /**
-     * Set a filter pattern. When set, only nodes (and their ancestors)
-     * whose name or value contains the pattern (case-insensitive) are shown.
-     * Pass undefined or empty string to clear the filter.
-     */
-    public setFilter(pattern: string | undefined, restoreExpandedState = true): void {
-        this._filterPattern = pattern || undefined;
-        this._lowercaseFilterPattern = this._filterPattern?.toLowerCase();
+    public runtimeId(key: string): string | undefined {
+        return this.idsByStateKey.get(key);
+    }
+
+    public branchState(): BranchState {
+        const keys = (ids: Set<string>) => Array.from(ids, id => this.savedKey(id)).filter(key => key !== undefined);
+        return {
+            expanded: keys(this._expandedIds),
+            ...(this._savedExpandedIds && { beforeFilter: keys(this._savedExpandedIds) }),
+            pinsOnly: keys(this._pinsOnlyIds),
+            closed: keys(this._collapsedDuringFilter),
+            showAll: keys(this._showAllChildrenDuringFilter),
+            suppressAutoExpand: this._filterAutoExpandSuppressed,
+            ...(this._filter && { filter: this._filter }),
+        };
+    }
+
+    public pinnedKeys(): string[] {
+        return Array.from(this._nodesById.values())
+            .flatMap(node => node.isPinned && node.stateKey !== undefined ? [node.stateKey] : []);
+    }
+
+    public restoreState(state: ViewerState): void {
+        const branch = state.branches;
+        const ids = (keys?: string[]) => new Set(keys?.map(key => this.runtimeId(key)).filter(id => id !== undefined));
+        this._filter = branch?.filter;
+        this._expandedIds = ids(branch?.expanded);
+        this._savedExpandedIds = branch?.beforeFilter ? ids(branch.beforeFilter) : undefined;
+        this._pinsOnlyIds = ids(branch?.pinsOnly);
+        this._collapsedDuringFilter = ids(branch?.closed);
+        this._showAllChildrenDuringFilter = ids(branch?.showAll);
+        this._filterAutoExpandSuppressed = branch?.suppressAutoExpand ?? false;
+        this.pruneMissingRows();
+        const pins = new Set(state.pins);
+        for (const node of this._nodesById.values()) {
+            node.isPinned = node.stateKey !== undefined && pins.has(node.stateKey);
+        }
+
+        this.rebuildVisibility();
+        this.refresh();
+    }
+
+    /** Capture the filter and branch overrides before the first live edit in a dialog. */
+    public captureFilterState(): () => void {
+        const filter = this._filter;
+        const expanded = new Set(this._expandedIds);
+        const savedExpanded = this._savedExpandedIds && new Set(this._savedExpandedIds);
+        const pinsOnly = new Set(this._pinsOnlyIds);
+        const collapsed = new Set(this._collapsedDuringFilter);
+        const showAll = new Set(this._showAllChildrenDuringFilter);
+        const suppressAutoExpand = this._filterAutoExpandSuppressed;
+        return () => {
+            this._filter = filter;
+            this._expandedIds = expanded;
+            this._pinsOnlyIds = pinsOnly;
+            this._savedExpandedIds = savedExpanded;
+            this._collapsedDuringFilter = collapsed;
+            this._showAllChildrenDuringFilter = showAll;
+            this._filterAutoExpandSuppressed = suppressAutoExpand;
+            this.pruneMissingRows();
+
+            this.rebuildVisibility();
+            this.refresh();
+        };
+    }
+
+    public setFilter(filter: ComponentViewerFilter | undefined): void {
+        this._filter = filter?.kind === 'text' && !filter.text ? undefined : filter;
         this._collapsedDuringFilter.clear();
+        for (const id of this._showAllChildrenDuringFilter) {
+            this._expandedIds.delete(id);
+        }
+        this._showAllChildrenDuringFilter.clear();
         this._filterAutoExpandSuppressed = false;
         if (!this.isFilterActive) {
-            // Restore pre-filter expanded state
-            if (restoreExpandedState && this._savedExpandedIds !== undefined) {
+            if (this._savedExpandedIds !== undefined) {
                 this._expandedIds = this._savedExpandedIds;
             }
             this._savedExpandedIds = undefined;
-            // Bump generation so VS Code sees new IDs and respects the
-            // restored collapsibleState instead of its cached filter state.
-            this._idGeneration++;
-        } else {
-            // Save expanded state before first filter application
-            if (this._savedExpandedIds === undefined) {
-                this._savedExpandedIds = new Set(this._expandedIds);
-            }
-            // Increment generation so tree item IDs change, forcing VS Code to
-            // treat nodes as new and respect our Expanded collapsibleState.
-            this._idGeneration++;
+        } else if (this._savedExpandedIds === undefined) {
+            this._savedExpandedIds = this._expandedIds;
+            this._expandedIds = new Set();
         }
+
+        this.rebuildVisibility();
         this.refresh();
     }
 
     public get isFilterActive(): boolean {
-        return this._filterPattern !== undefined;
+        return this._filter !== undefined;
     }
 
     public get hasRoots(): boolean {
         return this._roots.length > 0;
     }
 
-    /**
-     * Match the complete filter text within either cell of the row.
-     */
-    private nodeMatchesFilter(node: ScvdGuiInterface): boolean {
-        const pattern = this._lowercaseFilterPattern;
-        if (pattern === undefined) {
-            return true;
-        }
-        return (node.getGuiName() ?? '').toLowerCase().includes(pattern)
-            || (node.getGuiValue() ?? '').toLowerCase().includes(pattern);
-    }
-
-    /**
-     * Returns true if the node itself or any of its descendants match the filter.
-     */
-    private nodeOrDescendantMatchesFilter(node: ScvdGuiInterface): boolean {
-        if (this.nodeMatchesFilter(node)) {
-            return true;
-        }
-        const children = node.getGuiChildren() || [];
-        return children.some(child => this.nodeOrDescendantMatchesFilter(child));
-    }
-
-    /**
-     * Returns true if any of the node's children (or deeper descendants)
-     * match the filter. Used to auto-expand ancestors on the path to a match
-     * while keeping the matched node itself collapsed.
-     */
-    private hasMatchingDescendant(node: ScvdGuiInterface): boolean {
-        const children = node.getGuiChildren() || [];
-        return children.some(child => this.nodeOrDescendantMatchesFilter(child));
-    }
-
-    /**
-     * Returns true if this specific node was manually collapsed by the user
-     * during filtering. Only the directly toggled node bypasses filtering;
-     * its descendants keep their filtered state (auto-expansion, filtered
-     * children) intact.
-     */
-    private isManuallyExpandedZone(node: ScvdGuiInterface): boolean {
-        const nodeId = node.getGuiId();
-        return nodeId !== undefined && this._collapsedDuringFilter.has(nodeId);
-    }
-
-    public onWillStopSession(sessionId: string): void {
-        const prefix = sessionId + '/';
-        for (const id of this._expandedIds) {
-            if (id.startsWith(prefix)) {
-                this._expandedIds.delete(id);
+    private rebuildVisibility(): void {
+        this._pinPaths = new WeakSet();
+        this._filterPaths = new WeakSet();
+        const filter = this._filter;
+        const visit = (node: ScvdGuiInterface): void => {
+            const children = node.getGuiChildren();
+            children.forEach(visit);
+            if (node.isPinned || children.some(child => this._pinPaths.has(child))) {
+                this._pinPaths.add(node);
+            }
+            if (filter && (node.isPinned || matchesFilter(node, filter) || children.some(child => this._filterPaths.has(child)))) {
+                this._filterPaths.add(node);
+            }
+        };
+        this._roots.forEach(visit);
+        for (const id of this._pinsOnlyIds) {
+            const node = this._nodesById.get(id);
+            if (node && !this.hasPinnedDescendants(node)) {
+                this._pinsOnlyIds.delete(id);
+                (this._savedExpandedIds ?? this._expandedIds).add(id);
             }
         }
     }
 
-    public setElementExpanded(element: ScvdGuiInterface, expanded: boolean): void {
-        const elementId = element.getGuiId();
-        if (elementId === undefined) {
-            return;
+    public onWillStopSession(sessionId: string): void {
+        const prefix = sessionId + '/';
+        for (const ids of [this._expandedIds, this._savedExpandedIds, this._pinsOnlyIds,
+            this._collapsedDuringFilter, this._showAllChildrenDuringFilter]) {
+            for (const id of ids ?? []) {
+                if (id.startsWith(prefix)) {
+                    ids?.delete(id);
+                }
+            }
         }
-        if (this.isFilterActive && !expanded) {
-            // User collapsed this node: next expansion will bypass filtering.
-            // Child expanded state is preserved — isManuallyExpandedZone()
-            // in getTreeItem already prevents filter auto-expansion for the
-            // whole subtree, so _expandedIds just keeps each child's state.
-            this._collapsedDuringFilter.add(elementId);
-            // Fire a targeted tree-data-change so VS Code invalidates its
-            // cached children and re-calls getChildren() on re-expansion.
-            this._onDidChangeTreeData.fire(element);
-        }
-        if (expanded && element.hasGuiChildren()) {
-            this._expandedIds.add(elementId);
+    }
+
+    private setExpanded(id: string, expanded: boolean): void {
+        if (expanded) {
+            this._expandedIds.add(id);
+            this._collapsedDuringFilter.delete(id);
+            const node = this.getNode(id);
+            // Skip the filtered open state when it would show an empty branch.
+            if (this.isFilterActive && node && !this.hasFilteredChildren(node)) {
+                this._showAllChildrenDuringFilter.add(id);
+            }
         } else {
-            this._expandedIds.delete(elementId);
+            this._expandedIds.delete(id);
+            if (this.isFilterActive) {
+                this._collapsedDuringFilter.add(id);
+                this._showAllChildrenDuringFilter.delete(id);
+            }
+        }
+        if (!this.isFilterActive) {
+            this._pinsOnlyIds.delete(id);
         }
     }
 
@@ -160,142 +206,121 @@ export class ComponentViewerTreeDataProvider implements vscode.TreeDataProvider<
      */
     public isExpanded(element: ScvdGuiInterface): boolean {
         const elementId = element.getGuiId();
-        if (elementId === undefined) {
-            return false;
+        if (this.isFilterActive) {
+            if (elementId !== undefined && this._collapsedDuringFilter.has(elementId)) {
+                return false;
+            }
+            return (elementId !== undefined && this._expandedIds.has(elementId))
+                || (!this._filterAutoExpandSuppressed && this.hasFilteredChildren(element));
         }
-        return this.isFilterAutoExpanded(element) || this._expandedIds.has(elementId);
+        return elementId !== undefined && (this._expandedIds.has(elementId) || this.isPinsOnly(element));
     }
 
-    /**
-     * Toggle a node's expanded state by its GUI ID and fire a change event.
-     * Used by the webview provider when the user clicks expand/collapse.
-     */
-    public toggleById(id: string, expanded: boolean): void {
-        if (this.isFilterActive && !expanded) {
-            this._collapsedDuringFilter.add(id);
+    public isPinsOnly(element: ScvdGuiInterface): boolean {
+        const id = element.getGuiId();
+        return !this.isFilterActive && id !== undefined && this._pinsOnlyIds.has(id);
+    }
+
+    public isShowingAllChildrenDuringFilter(element: ScvdGuiInterface): boolean {
+        const filter = this._filter;
+        const id = element.getGuiId();
+        if (!filter || id === undefined || !this.isExpanded(element)) {
+            return false;
         }
-        if (expanded) {
+        return this._showAllChildrenDuringFilter.has(id) || !!element.isPinned || matchesFilter(element, filter)
+            || (filter.kind === 'field'
+                && element.getGuiChildren().some(child => !child.hasGuiChildren() && matchesFilter(child, filter)));
+    }
+
+    private hasPinnedDescendants(node: ScvdGuiInterface): boolean {
+        return node.getGuiChildren().some(child => this._pinPaths.has(child));
+    }
+
+    private hasFilteredChildren(node: ScvdGuiInterface): boolean {
+        return node.getGuiChildren().some(child => this._filterPaths.has(child));
+    }
+
+    public getNode(id: string): ScvdGuiInterface | undefined {
+        return this._nodesById.get(id);
+    }
+
+    public togglePin(node: ScvdGuiInterface): boolean {
+        const id = node.getGuiId();
+        if (id === undefined || this.getNode(id) !== node || !this._parentById.has(id)) {
+            return false;
+        }
+        const partialBranches = this._pinsOnlyIds.size;
+        node.isPinned = !node.isPinned;
+        this.rebuildVisibility();
+        this.refresh();
+        return this._pinsOnlyIds.size !== partialBranches;
+    }
+
+    public toggleById(id: string): void {
+        const node = this.getNode(id);
+        if (!node?.hasGuiChildren()) {
+            return;
+        }
+        const expanded = this.isExpanded(node);
+        if (this.isFilterActive && expanded && !this.isShowingAllChildrenDuringFilter(node)) {
             this._expandedIds.add(id);
-        } else {
+            this._showAllChildrenDuringFilter.add(id);
+        } else if (!this.isFilterActive && expanded && !this.isPinsOnly(node) && this.hasPinnedDescendants(node)) {
             this._expandedIds.delete(id);
+            this._pinsOnlyIds.add(id);
+            this.openPinnedPaths(node);
+        } else {
+            this.setExpanded(id, !expanded);
         }
         this.refresh();
     }
 
-    private isFilterAutoExpanded(element: ScvdGuiInterface): boolean {
-        return this.isFilterActive
-            && !this._filterAutoExpandSuppressed
-            && this.hasMatchingDescendant(element)
-            && !this.isManuallyExpandedZone(element);
-    }
-
-    public getTreeItem(element: ScvdGuiInterface): vscode.TreeItem {
-        const perfStartTime = perf?.startUi() ?? 0;
-        const treeItemLabel = element.getGuiName() ?? 'UNKNOWN';
-        const guiId = element.getGuiId();
-        const treeItem = new vscode.TreeItem(treeItemLabel);
-        const hasChildren = element.hasGuiChildren();
-        if (hasChildren) {
-            // When a filter is active, auto-expand any node that has matching
-            // descendants so the user can see the path to the matches.
-            // Skip auto-expansion for nodes the user has manually collapsed
-            // and for their descendants (the whole subtree is now unfiltered).
-            const isExpanded = this.isFilterAutoExpanded(element)
-                || (guiId !== undefined && this._expandedIds.has(guiId));
-            treeItem.collapsibleState = isExpanded
-                ? vscode.TreeItemCollapsibleState.Expanded
-                : vscode.TreeItemCollapsibleState.Collapsed;
-        } else {
-            treeItem.collapsibleState = vscode.TreeItemCollapsibleState.None;
-            if (guiId !== undefined) {
-                this._expandedIds.delete(guiId);
+    private openPinnedPaths(node: ScvdGuiInterface): void {
+        for (const child of node.getGuiChildren()) {
+            const id = child.getGuiId();
+            if (id !== undefined && this.hasPinnedDescendants(child)) {
+                this._expandedIds.add(id);
+                this.openPinnedPaths(child);
             }
         }
-        // Needs fixing, getGuiValue() for ScvdNode returns 0 when undefined
-        treeItem.description = element.getGuiValue() ?? '';
-        let intermediateContextValue = '';
-        if (element.isRootInstance) {
-            intermediateContextValue = 'parentInstance';
-        }
-
-        treeItem.contextValue = element.isLocked ? `locked.${intermediateContextValue}` : intermediateContextValue;
-        if (guiId !== undefined) {
-            // Use a generation-tagged ID so VS Code treats nodes as new and
-            // respects our collapsibleState instead of using its cached state.
-            treeItem.id = this._idGeneration > 0
-                ? `${this._idGeneration}/${guiId}`
-                : guiId;
-        }
-        perf?.endUi(perfStartTime, 'treeViewGetTreeItemMs', 'treeViewGetTreeItemCalls');
-        return treeItem;
-    }
-
-    /**
-     * Called by VS Code to lazily populate tooltip details for tree items.
-     */
-    public resolveTreeItem(item: vscode.TreeItem, element: ScvdGuiInterface): vscode.ProviderResult<vscode.TreeItem> {
-        const perfStartTime = perf?.startUi() ?? 0;
-        const guiName = element.getGuiName();
-        const guiValue = element.getGuiValue();
-        if (guiName && guiValue) {
-            const tooltip = new vscode.MarkdownString(`**${guiName}**  \n${guiValue}`);
-            tooltip.supportHtml = true;
-            item.tooltip = tooltip;
-        } else if (guiName) {
-            item.tooltip = new vscode.MarkdownString(`**${guiName}**`);
-        } else if(guiValue) {
-            item.tooltip = guiValue;
-        } else {
-            item.tooltip = undefined;
-        }
-        perf?.endUi(perfStartTime, 'treeViewResolveItemMs', 'treeViewResolveItemCalls');
-        return item;
     }
 
     public getChildren(element?: ScvdGuiInterface): ScvdGuiInterface[] {
         const perfStartTime = perf?.startUi() ?? 0;
         if (!element) {
             const roots = this.isFilterActive
-                ? this._roots.filter(root => this.nodeOrDescendantMatchesFilter(root))
+                ? this._roots.filter(root => this._filterPaths.has(root))
                 : this._roots;
-            perf?.endUi(perfStartTime, 'treeViewGetChildrenMs', 'treeViewGetChildrenCalls');
+            perf?.endGetChildren(perfStartTime);
             return roots;
         }
 
-        const children = element.getGuiChildren() || [];
-        // Always apply filtering unless the user manually expanded this node
-        // (or an ancestor) during the current filter session.
-        const filtered = (this.isFilterActive && !this.isManuallyExpandedZone(element))
-            ? children.filter(child => this.nodeOrDescendantMatchesFilter(child))
-            : children;
-        perf?.endUi(perfStartTime, 'treeViewGetChildrenMs', 'treeViewGetChildrenCalls');
-        return filtered;
+        const children = element.getGuiChildren();
+        let visibleChildren = children;
+        if (this.isFilterActive && !this.isShowingAllChildrenDuringFilter(element)) {
+            visibleChildren = children.filter(child => this._filterPaths.has(child));
+        } else if (!this.isFilterActive && this.isInPinsOnlyBranch(element)) {
+            visibleChildren = children.filter(child => this._pinPaths.has(child));
+        }
+        perf?.endGetChildren(perfStartTime);
+        return visibleChildren;
     }
 
-    /**
-     * Required by {@link vscode.TreeView.reveal} to resolve the tree path to an element.
-     * Uses a cached childId → parent index for fast lookup, with a recursive fallback.
-     */
-    public getParent(element: ScvdGuiInterface): ScvdGuiInterface | undefined {
-        const targetId = element.getGuiId();
-        if (targetId === undefined) {
-            return undefined;
+    private isInPinsOnlyBranch(element: ScvdGuiInterface): boolean {
+        if (this._pinsOnlyIds.size === 0) {
+            return false;
         }
-        const cachedParent = this._parentById.get(targetId);
-        if (cachedParent !== undefined) {
-            return cachedParent;
+        let node: ScvdGuiInterface | undefined = element;
+        while (node) {
+            if (this.isPinsOnly(node)) {
+                return true;
+            }
+            if (node.isPinned) {
+                return false;
+            }
+            node = this._parentById.get(node.getGuiId() ?? '');
         }
-        return this.findParentInTree(this._roots, targetId);
-    }
-
-    /**
-     * Recursively collects all elements that have children, for use with
-     * {@link vscode.TreeView.reveal} to expand the whole tree.
-     */
-    public getAllCollapsibleElements(): ScvdGuiInterface[] {
-        const result: ScvdGuiInterface[] = [];
-        this.collectCollapsibleElements(this._roots, result);
-        return result;
+        return false;
     }
 
     /**
@@ -305,10 +330,15 @@ export class ComponentViewerTreeDataProvider implements vscode.TreeDataProvider<
     public expandAllElements(): void {
         this._filterAutoExpandSuppressed = false;
         this._collapsedDuringFilter.clear();
-        this.markAllExpanded();
-        // Increment generation so tree item IDs change, forcing VS Code to
-        // treat nodes as new and respect our Expanded collapsibleState.
-        this._idGeneration++;
+        this._showAllChildrenDuringFilter.clear();
+        if (!this.isFilterActive) {
+            this._pinsOnlyIds.clear();
+        }
+        for (const [id, node] of this._nodesById) {
+            if (!node.hasGuiChildren()) continue;
+            this._expandedIds.add(id);
+            if (this.isFilterActive && !this.hasFilteredChildren(node)) this._showAllChildrenDuringFilter.add(id);
+        }
         this.refresh();
     }
 
@@ -317,92 +347,62 @@ export class ComponentViewerTreeDataProvider implements vscode.TreeDataProvider<
         if (this.isFilterActive) {
             this._filterAutoExpandSuppressed = true;
             this._collapsedDuringFilter.clear();
+            this._showAllChildrenDuringFilter.clear();
+        } else {
+            this._pinsOnlyIds.clear();
         }
-        this._idGeneration++;
+
         this.refresh();
     }
 
-    private markAllExpanded(): void {
-        for (const element of this.getAllCollapsibleElements()) {
-            const elementId = element.getGuiId();
-            if (elementId !== undefined) {
-                this._expandedIds.add(elementId);
+    public setRoots(roots: ScvdGuiInterface[] = []): void {
+        // Pin clicks can arrive during an asynchronous evaluation. Use the last
+        // published model at the instant we commit the completed revision.
+        const previous = this._nodesById;
+        this._roots = roots;
+        this._nodesById = new Map();
+        this.idsByStateKey.clear();
+        this._parentById.clear();
+        this.indexNodes(roots, previous);
+        this.pruneMissingRows();
+        this.rebuildVisibility();
+        this.refresh();
+    }
+
+    private pruneMissingRows(): void {
+        for (const ids of [this._expandedIds, this._savedExpandedIds, this._pinsOnlyIds,
+            this._collapsedDuringFilter, this._showAllChildrenDuringFilter]) {
+            if (!ids) continue;
+            for (const id of ids) {
+                if (!this._nodesById.get(id)?.hasGuiChildren()) ids.delete(id);
             }
         }
     }
 
-    public setRoots(roots: ScvdGuiInterface[] = []): void {
-        this.logUiPerf();
-        this._roots = roots;
-        this.rebuildParentIndex();
-        this.refresh();
-    }
-
     public clear(): void {
-        this.logUiPerf();
-        this._roots = [];
-        this._parentById.clear();
-        this.refresh();
+        this.setRoots();
     }
 
     public refresh(): void {
         this._onDidChangeTreeData.fire();
     }
 
-    private collectCollapsibleElements(elements: ScvdGuiInterface[], result: ScvdGuiInterface[]): void {
-        for (const element of elements) {
-            if (element.hasGuiChildren()) {
-                result.push(element);
-                const children = element.getGuiChildren() || [];
-                this.collectCollapsibleElements(children, result);
-            }
-        }
-    }
-
-    private rebuildParentIndex(): void {
-        this._parentById.clear();
-        const roots = this._roots;
-        for (const root of roots) {
-            if (!root.hasGuiChildren()) {
-                continue;
-            }
-            const children = root.getGuiChildren() || [];
-            this.indexParentsRecursively(root, children);
-        }
-    }
-
-    private indexParentsRecursively(parent: ScvdGuiInterface, children: ScvdGuiInterface[]): void {
-        for (const child of children) {
-            const childId = child.getGuiId();
-            if (childId !== undefined) {
-                this._parentById.set(childId, parent);
-            }
-            if (child.hasGuiChildren()) {
-                const grandChildren = child.getGuiChildren() || [];
-                this.indexParentsRecursively(child, grandChildren);
-            }
-        }
-    }
-
-    private findParentInTree(elements: ScvdGuiInterface[], targetId: string): ScvdGuiInterface | undefined {
-        for (const element of elements) {
-            if (element.hasGuiChildren()) {
-                const children = element.getGuiChildren();
-                for (const child of children) {
-                    if (child.getGuiId() === targetId) {
-                        return element;
-                    }
+    private indexNodes(nodes: ScvdGuiInterface[], previous: ReadonlyMap<string, ScvdGuiInterface>, parent?: ScvdGuiInterface): void {
+        for (const node of nodes) {
+            const id = node.getGuiId();
+            if (id !== undefined) {
+                if (previous.get(id)?.isPinned) node.isPinned = true;
+                this._nodesById.set(id, node);
+                if (node.stateKey !== undefined) {
+                    this.idsByStateKey.set(node.stateKey, id);
                 }
-                const found = this.findParentInTree(children, targetId);
-                if (found !== undefined) {
-                    return found;
+                if (parent) {
+                    this._parentById.set(id, parent);
                 }
             }
+            if (node.hasGuiChildren()) {
+                this.indexNodes(node.getGuiChildren(), previous, node);
+            }
         }
-        return undefined;
-    }
-
-    private logUiPerf(): void {
-        perf?.captureUiSummary();
     }
 }

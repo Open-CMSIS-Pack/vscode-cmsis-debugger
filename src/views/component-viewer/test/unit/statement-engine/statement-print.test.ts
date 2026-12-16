@@ -47,7 +47,6 @@ describe('StatementPrint', () => {
         const child = guiTree.children[0];
         expect(child.getGuiName()).toBe('Print');
         expect(child.getGuiValue()).toBe('Value');
-        expect(child.isPrint).toBe(true);
     });
 
     it('executes child statements', async () => {

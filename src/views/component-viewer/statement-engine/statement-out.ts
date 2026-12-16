@@ -38,7 +38,7 @@ export class StatementOut extends StatementBase {
         const guiNameStart = perf?.start() ?? 0;
         const guiName = await this.getGuiName();
         perf?.end(guiNameStart, 'guiNameMs', 'guiNameCalls');
-        const childGuiTree = this.getOrCreateGuiChild(guiTree, guiName);
+        const childGuiTree = this.createGuiChild(guiTree);
         perf?.recordGuiOutNode();
         childGuiTree.setGuiName(guiName);
 

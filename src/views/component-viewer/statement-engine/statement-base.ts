@@ -30,7 +30,6 @@ export class StatementBase {
     private _parent: StatementBase | undefined;
     private _children: StatementBase[] = [];
     private _scvdItem: ScvdNode;
-    private static readonly unnamedPrefix = 'Unnamed';
 
     constructor(
         item: ScvdNode, parent: StatementBase | undefined
@@ -83,13 +82,9 @@ export class StatementBase {
         }
     }
 
-    protected getOrCreateGuiChild(guiTree: ScvdGuiTree, guiName: string | undefined): ScvdGuiTree {
-        const itemName = this.scvdItem.constructor?.name ?? 'UnknownItem';
-        const key = guiName ?? `${StatementBase.unnamedPrefix}:${itemName}:${this.line}`;
-        const idSegmentBase = `L${this.line}:${this.constructor.name}`;
-        const child = guiTree.createChild(key, idSegmentBase);
-        child.setGuiLineInfo(this.scvdItem.getLineInfoStr());
-        return child;
+    protected createGuiChild(guiTree: ScvdGuiTree): ScvdGuiTree {
+        // Only visible output roots retain their source-based ID.
+        return guiTree.createChild(guiTree.isInstanceRoot ? `L${this.line}:${this.constructor.name}` : undefined);
     }
 
     protected async getGuiName(): Promise<string | undefined> {

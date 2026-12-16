@@ -24,7 +24,7 @@ import { ScvdComponentViewer } from './model/scvd-component-viewer';
 import { StatementEngine } from './statement-engine/statement-engine';
 import { ScvdEvalContext } from './scvd-eval-context';
 import { GDBTargetDebugSession, GDBTargetDebugTracker } from '../../debug-session';
-import { ScvdGuiTree } from './scvd-gui-tree';
+import { ScvdGuiTree, ScvdRowIdentity } from './scvd-gui-tree';
 import { componentViewerLogger } from '../../logger';
 
 
@@ -44,13 +44,13 @@ export class ComponentViewerInstance {
     // Track how many times a base hash was used to disambiguate collisions.
     private static _fileKeyCounts: Map<string, number> = new Map<string, number>();
 
-    private _model: ScvdComponentViewer | undefined;
     private _memUsageStart: number = 0;
     private _memUsageLast: number = 0;
     private _timeUsageLast: number = 0;
     private _statementEngine: StatementEngine | undefined;
-    private _guiTree: ScvdGuiTree | undefined;
-    private _fileKey: string | undefined;
+    private roots: ScvdGuiTree[] | undefined;
+    private readonly rowIdentity = new ScvdRowIdentity();
+    private filePath = '';
     private _instanceKey: string | undefined;
     private _scvdEvalContext: ScvdEvalContext | undefined;
 
@@ -60,10 +60,6 @@ export class ComponentViewerInstance {
      */
     public setSvdPath(path: string | undefined): void {
         this._scvdEvalContext?.interruptHost.setSvdPath(path);
-    }
-
-    public constructor(
-    ) {
     }
 
     private injectLineNumbers(xml: string): string {
@@ -78,16 +74,8 @@ export class ComponentViewerInstance {
         return result.join('\n');
     }
 
-    public get scvdEvalContext(): ScvdEvalContext | undefined {
-        return this._scvdEvalContext;
-    }
-
-    public set scvdEvalContext(scvdEvalContext: ScvdEvalContext | undefined) {
-        this._scvdEvalContext = scvdEvalContext;
-    }
-
     public getGuiTree(): ScvdGuiTree[] | undefined {
-        return this._guiTree?.children;
+        return this.roots;
     }
 
     public getInstanceKey(): string | undefined {
@@ -119,8 +107,8 @@ export class ComponentViewerInstance {
 
     public async readModel(filename: URI, debugSession: GDBTargetDebugSession, debugTracker: GDBTargetDebugTracker): Promise<void> {
         const stats: string[] = [];
-        this._fileKey = ComponentViewerInstance.getFileKey(filename);
-        this._instanceKey = `${debugSession.session.id}/${this._fileKey}`;
+        this.filePath = filename.fsPath;
+        this._instanceKey = `${debugSession.session.id}/${ComponentViewerInstance.getFileKey(filename)}`;
 
         stats.push(this.getStats(`  Start reading SCVD file ${filename}`));
         const buf = (await this.readFileToBuffer(filename)).toString('utf-8');
@@ -135,45 +123,34 @@ export class ComponentViewerInstance {
             return;
         }
 
-        this.model = new ScvdComponentViewer(undefined);
-        if (!this.model) {
-            componentViewerLogger.error('Failed to create SCVD model');
-            return;
-        }
-
-        this.model.readXml(xml);
+        const model = new ScvdComponentViewer(undefined);
+        model.readXml(xml);
         stats.push(this.getStats('  model.readXml'));
 
-        this.scvdEvalContext = new ScvdEvalContext(this.model);
-        this.scvdEvalContext.init(debugSession, debugTracker);
+        this._scvdEvalContext = new ScvdEvalContext(model);
+        this._scvdEvalContext.init(debugSession, debugTracker);
         stats.push(this.getStats('  evalContext.init'));
 
-        const executionContext = this.scvdEvalContext?.getExecutionContext();
-        if (executionContext === undefined) {
-            componentViewerLogger.error('Failed to get execution context from SCVD EvalContext');
-            return;
-        }
-        this.model.setExecutionContextAll(executionContext);
+        const executionContext = this._scvdEvalContext.getExecutionContext();
+        model.setExecutionContextAll(executionContext);
         stats.push(this.getStats('  model.setExecutionContextAll'));
 
-        this.model.configureAll();
+        model.configureAll();
         stats.push(this.getStats('  model.configureAll'));
-        this.model.validateAll(true);
+        model.validateAll(true);
         stats.push(this.getStats('  model.validateAll'));
 
-        const resolver = new Resolver(this.model);
+        const resolver = new Resolver(model);
         resolver.resolve();
         stats.push(this.getStats('  resolver.resolve'));
 
-        await this.model.calculateTypedefs();
+        await model.calculateTypedefs();
         stats.push(this.getStats('  model.calculateTypedefs'));
 
-        this.statementEngine = new StatementEngine(this.model, executionContext);
-        this.statementEngine.initialize();
+        this._statementEngine = new StatementEngine(model, executionContext);
+        this._statementEngine.initialize();
         stats.push(this.getStats('  statementEngine.initialize'));
-        this._guiTree = new ScvdGuiTree(undefined);
-        this._guiTree.setId(this._instanceKey);
-        this._guiTree.setGuiName('component-viewer-root');
+        this.roots = [];
 
         componentViewerLogger.info(`ComponentViewerInstance readModel stats:\n  ${stats.join('\n  ')}`);
     }
@@ -181,11 +158,15 @@ export class ComponentViewerInstance {
     public async update(): Promise<void> {
         const stats: string[] = [];
         stats.push(this.getStats('  start'));
-        if (this._statementEngine === undefined || this._guiTree === undefined) {
+        if (this._statementEngine === undefined) {
             return;
         }
-        this._guiTree.clear();
-        await this.executeStatements(this._guiTree);
+        const next = new ScvdGuiTree(undefined);
+        next.setId(this._instanceKey);
+        next.setGuiName('component-viewer-root');
+        await this._statementEngine.executeAll(next);
+        this.rowIdentity.assign(next.children, this.filePath);
+        this.roots = next.children;
         stats.push(this.getStats('end'));
         componentViewerLogger.info(`ComponentViewerInstance update stats:\n  ${stats.join('\n  ')}`);
     }
@@ -224,31 +205,8 @@ export class ComponentViewerInstance {
         return key;
     }
 
-    public get model(): ScvdComponentViewer | undefined {
-        return this._model;
-    }
-
-    private set model(value: ScvdComponentViewer | undefined) {
-        this._model = value;
-    }
-
-    public get statementEngine(): StatementEngine | undefined {
-        return this._statementEngine;
-    }
-
     /** Cancel any in-progress executeAll run (e.g. when the debug session ends). */
     public cancelExecution(reason: string): void {
         this._scvdEvalContext?.cancellation.cancel(reason);
     }
-
-    private set statementEngine(value: StatementEngine | undefined) {
-        this._statementEngine = value;
-    }
-
-    public async executeStatements(guiTree: ScvdGuiTree): Promise<void> {
-        if (this._statementEngine !== undefined) {
-            await this._statementEngine.executeAll(guiTree);
-        }
-    }
-
 }

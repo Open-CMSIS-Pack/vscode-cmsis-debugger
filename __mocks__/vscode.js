@@ -117,6 +117,14 @@ module.exports = {
     RelativePattern: MockRelativePattern,
     TreeItem: MockTreeItem,
     TreeItemCollapsibleState: MockTreeItemCollapsibleState,
+    ThemeIcon: class ThemeIcon {
+        constructor(id) {
+            this.id = id;
+        }
+    },
+    QuickInputButtonLocation: { Input: 3 },
+    QuickPickItemKind: { Separator: -1, Default: 0 },
+    QuickInputButtons: { Back: { iconPath: { id: 'arrow-left' } } },
     window: {
         tabGroups: {
             get all() { return []; },
@@ -155,7 +163,7 @@ module.exports = {
         showQuickPick: jest.fn(),
         showTextDocument: jest.fn(),
         createInputBox: jest.fn(() => {
-            const handlers = { onDidChangeValue: [], onDidAccept: [], onDidHide: [] };
+            const handlers = { onDidChangeValue: [], onDidAccept: [], onDidHide: [], onDidTriggerButton: [] };
             return {
                 placeholder: '',
                 prompt: '',
@@ -164,6 +172,7 @@ module.exports = {
                 onDidChangeValue: jest.fn(cb => { handlers.onDidChangeValue.push(cb); return { dispose: jest.fn() }; }),
                 onDidAccept: jest.fn(cb => { handlers.onDidAccept.push(cb); return { dispose: jest.fn() }; }),
                 onDidHide: jest.fn(cb => { handlers.onDidHide.push(cb); return { dispose: jest.fn() }; }),
+                onDidTriggerButton: jest.fn(cb => { handlers.onDidTriggerButton.push(cb); return { dispose: jest.fn() }; }),
                 show: jest.fn(),
                 hide: jest.fn(),
                 dispose: jest.fn(),

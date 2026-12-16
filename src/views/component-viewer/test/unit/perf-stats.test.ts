@@ -83,16 +83,15 @@ describe('PerfStats', () => {
         expect(perf.uiHasData()).toBe(false);
     });
 
-    it('reports UI data when resolve/children calls are recorded', () => {
+    it('clears the child-query metrics on reset', () => {
         const perf = new PerfStats();
         perf.setUiEnabled(true);
 
-        perf.endUi(perf.startUi(), 'treeViewResolveItemMs', 'treeViewResolveItemCalls');
+        perf.endGetChildren(perf.startUi());
         expect(perf.uiHasData()).toBe(true);
 
         perf.resetUiStats();
-        perf.endUi(perf.startUi(), 'treeViewGetChildrenMs', 'treeViewGetChildrenCalls');
-        expect(perf.uiHasData()).toBe(true);
+        expect(perf.uiHasData()).toBe(false);
     });
 
     it('returns false when UI enabled but no calls were recorded', () => {
@@ -107,7 +106,7 @@ describe('PerfStats', () => {
 
         perf.setUiEnabled(true);
         const uiStart = perf.startUi();
-        perf.endUi(uiStart, 'treeViewGetTreeItemMs', 'treeViewGetTreeItemCalls');
+        perf.endGetChildren(uiStart);
 
         const uiSummary = perf.formatUiSummary();
         expect(uiSummary).toContain('[perf-ui]');
@@ -129,7 +128,7 @@ describe('PerfStats', () => {
             { count: 1, totalMs: 1, totalBytes: 1, maxMs: 1 },
             { requestedReads: 1, totalReads: 1, refreshReads: 0, missReads: 0, prefetchMs: 0 }
         );
-        perf.endUi(perf.startUi(), 'treeViewGetTreeItemMs', 'treeViewGetTreeItemCalls');
+        perf.endGetChildren(perf.startUi());
         perf.captureUiSummary();
 
         const logSpy = jest.spyOn(componentViewerLogger, 'trace').mockImplementation(() => undefined);
@@ -360,16 +359,6 @@ describe('PerfStats', () => {
             perf.end(start, 'evalMs', key);
         }
 
-        const uiMsKeys = ['treeViewGetTreeItemMs', 'treeViewResolveItemMs', 'treeViewGetChildrenMs'] as const;
-        const uiCallsKeys = ['treeViewGetTreeItemCalls', 'treeViewResolveItemCalls', 'treeViewGetChildrenCalls'] as const;
-        for (const key of uiCallsKeys) {
-            const start = perf.startUi();
-            perf.endUi(start, 'treeViewGetTreeItemMs', key);
-        }
-        for (const key of uiMsKeys) {
-            const start = perf.startUi();
-            perf.endUi(start, key, 'treeViewGetChildrenCalls');
-        }
     });
 
     it('handles endExecuteAll when not started', () => {
@@ -393,17 +382,13 @@ describe('PerfStats', () => {
         perf.end(0, 'evalMs', 'evalCalls');
         perf.endMs(0, 'evalMs');
         perf.setUiEnabled(true);
-        perf.endUi(0, 'treeViewGetTreeItemMs', 'treeViewGetTreeItemCalls');
+        perf.endGetChildren(0);
 
         // Trigger default cases in key switches.
         // @ts-expect-error testing invalid key path
         perf.endMs(perf.start(), 'invalidMsKey');
         // @ts-expect-error testing invalid key path
         perf.end(perf.start(), 'evalMs', 'invalidCallsKey');
-        // @ts-expect-error testing invalid key path
-        perf.endUi(perf.startUi(), 'invalidUiMsKey', 'treeViewGetTreeItemCalls');
-        // @ts-expect-error testing invalid key path
-        perf.endUi(perf.startUi(), 'treeViewGetTreeItemMs', 'invalidUiCallsKey');
 
         // Force disabled guard in beginExecuteAll.
         // @ts-expect-error testing private flag
@@ -438,7 +423,7 @@ describe('PerfStats', () => {
             { requestedReads: 1, totalReads: 1, refreshReads: 1, missReads: 0, prefetchMs: 1 }
         );
         perf.setUiEnabled(true);
-        perf.endUi(perf.startUi(), 'treeViewGetTreeItemMs', 'treeViewGetTreeItemCalls');
+        perf.endGetChildren(perf.startUi());
         perf.captureUiSummary();
         perf.logSummaries();
 

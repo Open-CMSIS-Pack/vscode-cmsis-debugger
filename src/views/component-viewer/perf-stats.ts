@@ -173,10 +173,6 @@ type BackendPerfStats = {
 };
 
 type UiPerfStats = {
-    treeViewGetTreeItemMs: number;
-    treeViewGetTreeItemCalls: number;
-    treeViewResolveItemMs: number;
-    treeViewResolveItemCalls: number;
     treeViewGetChildrenMs: number;
     treeViewGetChildrenCalls: number;
 };
@@ -293,8 +289,6 @@ type BackendPerfCallsKey =
     | 'symbolSizeCalls'
     | 'symbolOffsetCalls';
 
-type UiPerfMsKey = 'treeViewGetTreeItemMs' | 'treeViewResolveItemMs' | 'treeViewGetChildrenMs';
-type UiPerfCallsKey = 'treeViewGetTreeItemCalls' | 'treeViewResolveItemCalls' | 'treeViewGetChildrenCalls';
 
 export class PerfStats {
     private enabled = true;
@@ -335,11 +329,7 @@ export class PerfStats {
     }
 
     public uiHasData(): boolean {
-        return this.enabled && this.uiEnabled && (
-            this.uiStats.treeViewGetTreeItemCalls > 0 ||
-            this.uiStats.treeViewResolveItemCalls > 0 ||
-            this.uiStats.treeViewGetChildrenCalls > 0
-        );
+        return this.enabled && this.uiEnabled && this.uiStats.treeViewGetChildrenCalls > 0;
     }
 
     public formatSummary(): string {
@@ -357,7 +347,7 @@ export class PerfStats {
         }
         const ms = (value: number) => Math.max(0, Math.floor(value));
         const stats = this.uiStats;
-        return `[perf-ui] treeViewGetTreeItemMs=${ms(stats.treeViewGetTreeItemMs)} treeViewGetTreeItemCalls=${stats.treeViewGetTreeItemCalls} treeViewResolveItemMs=${ms(stats.treeViewResolveItemMs)} treeViewResolveItemCalls=${stats.treeViewResolveItemCalls} treeViewGetChildrenMs=${ms(stats.treeViewGetChildrenMs)} treeViewGetChildrenCalls=${stats.treeViewGetChildrenCalls}`;
+        return `[perf-ui] treeViewGetChildrenMs=${ms(stats.treeViewGetChildrenMs)} treeViewGetChildrenCalls=${stats.treeViewGetChildrenCalls}`;
     }
 
     public start(): number {
@@ -389,13 +379,12 @@ export class PerfStats {
         return this.enabled && this.uiEnabled ? performance.now() : 0;
     }
 
-    public endUi(start: number, msKey: UiPerfMsKey, callsKey: UiPerfCallsKey): void {
+    public endGetChildren(start: number): void {
         if (!this.enabled || !this.uiEnabled || start === 0) {
             return;
         }
-        const elapsed = performance.now() - start;
-        this.addUiMs(msKey, elapsed);
-        this.addUiCalls(callsKey, 1);
+        this.uiStats.treeViewGetChildrenMs += performance.now() - start;
+        this.uiStats.treeViewGetChildrenCalls++;
     }
 
     public recordGuiItemNode(): void {
@@ -1013,38 +1002,6 @@ export class PerfStats {
         }
     }
 
-    private addUiMs(msKey: UiPerfMsKey, delta: number): void {
-        switch (msKey) {
-            case 'treeViewGetTreeItemMs':
-                this.uiStats.treeViewGetTreeItemMs += delta;
-                return;
-            case 'treeViewResolveItemMs':
-                this.uiStats.treeViewResolveItemMs += delta;
-                return;
-            case 'treeViewGetChildrenMs':
-                this.uiStats.treeViewGetChildrenMs += delta;
-                return;
-            default:
-                return;
-        }
-    }
-
-    private addUiCalls(callsKey: UiPerfCallsKey, delta: number): void {
-        switch (callsKey) {
-            case 'treeViewGetTreeItemCalls':
-                this.uiStats.treeViewGetTreeItemCalls += delta;
-                return;
-            case 'treeViewResolveItemCalls':
-                this.uiStats.treeViewResolveItemCalls += delta;
-                return;
-            case 'treeViewGetChildrenCalls':
-                this.uiStats.treeViewGetChildrenCalls += delta;
-                return;
-            default:
-                return;
-        }
-    }
-
     public consumeUiSummary(): string | undefined {
         const summary = this.lastUiSummary;
         this.lastUiSummary = '';
@@ -1223,10 +1180,6 @@ export class PerfStats {
 
     private static createUiStats(): UiPerfStats {
         return {
-            treeViewGetTreeItemMs: 0,
-            treeViewGetTreeItemCalls: 0,
-            treeViewResolveItemMs: 0,
-            treeViewResolveItemCalls: 0,
             treeViewGetChildrenMs: 0,
             treeViewGetChildrenCalls: 0,
         };
