@@ -37,8 +37,8 @@ import { CapturedTraceResolver } from './captured-trace-resolver';
 
 /** Waits for one second without raw-file writes before decoding. */
 const RAW_TRACE_DEBOUNCE_MS = 1_000;
-/** Observes both raw trace channels in the active solution folder. */
-const RAW_TRACE_GLOB = '.trace/*.{SWO,TB}.raw';
+/** Observes SWO and both named and unnamed trace buffers in the active solution folder. */
+const RAW_TRACE_GLOB = '.trace/*.{SWO,TB,TB_*}.raw';
 /** Identifies the shared raw trace watch. */
 const RAW_TRACE_WATCH_ID = 'ctrace-raw-trace';
 /** Observes decoded captures for command availability. */
@@ -47,6 +47,21 @@ const CAPTURED_TRACE_GLOB = '.trace/*.{SWO,TB,TB_*}.csv';
 const CAPTURED_TRACE_WATCH_ID = 'ctrace-captured-trace';
 /** Controls whether the captured-trace command is available. */
 const HAS_CAPTURED_TRACE_CONTEXT = 'vscode-cmsis-debugger.hasCapturedTrace';
+
+function isRawTraceForSolutionSet(fileName: string, solutionSet: string): boolean {
+    const normalizedFileName = normalizeFsPath(fileName);
+    if (normalizedFileName === normalizeFsPath(`${solutionSet}.SWO.raw`)
+        || normalizedFileName === normalizeFsPath(`${solutionSet}.TB.raw`)) {
+        return true;
+    }
+
+    const namedPrefix = `${solutionSet}.TB_`;
+    const extension = path.extname(fileName);
+    // ctrace requires a nonempty buffer name made of ASCII letters, digits, underscores, or hyphens.
+    return normalizeFsPath(fileName.slice(0, namedPrefix.length)) === normalizeFsPath(namedPrefix)
+        && normalizeFsPath(extension) === '.raw'
+        && /^[A-Za-z0-9_-]+$/.test(fileName.slice(namedPrefix.length, -extension.length));
+}
 
 /** Decodes raw-file updates independently of debugger stop events. */
 export class CTraceController {
@@ -107,7 +122,7 @@ export class CTraceController {
         await this.updateCapturedTraceContext();
     }
 
-    /** Coalesces raw-file events across both channels into one quiet period. */
+    /** Coalesces raw-file events across all channels into one quiet period. */
     private handleRawTraceFileChanged(uri: vscode.Uri, generation: number): void {
         if (!this.isCurrent(generation)) {
             return;
@@ -146,8 +161,8 @@ export class CTraceController {
         }
         const cbuildRunFilePath = await this.cbuildRunFileLocator.getCBuildRunFileName(undefined, true);
         const solutionSet = await this.cbuildRunFileLocator.getDefaultSolutionSet(cbuildRunFilePath);
-        const rawFile = existingFiles.find(uri => uri !== undefined && ['SWO', 'TB'].some(channel =>
-            normalizeFsPath(path.basename(uri.fsPath)) === normalizeFsPath(`${solutionSet}.${channel}.raw`)));
+        const rawFile = existingFiles.find(uri => uri !== undefined &&
+            isRawTraceForSolutionSet(path.basename(uri.fsPath), solutionSet));
         if (!this.isReadyToDecode(generation)) {
             return;
         }
