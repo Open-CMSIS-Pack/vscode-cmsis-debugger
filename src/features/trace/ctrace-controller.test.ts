@@ -120,7 +120,7 @@ describe('CTraceController', () => {
     it('keeps both solution-folder watches without decoding pre-existing files or subscribing to stop events', () => {
         expect(traceWatch.addWatch).toHaveBeenCalledTimes(2);
         expect(traceWatch.getWatch('ctrace-raw-trace')?.globPattern).toEqual(expect.objectContaining({
-            baseUri: vscode.Uri.file('/workspace'), pattern: '.trace/*.{SWO,TB}.raw'
+            baseUri: vscode.Uri.file('/workspace'), pattern: '.trace/*.{SWO,TB,TB_*}.raw'
         }));
         expect(traceWatch.getWatch('ctrace-captured-trace')).toBeDefined();
         expect(tracker.callbacks.stopped).toBeUndefined();
@@ -129,8 +129,13 @@ describe('CTraceController', () => {
         expect(vscode.workspace.fs.stat).not.toHaveBeenCalled();
     });
 
-    it.each(['onDidCreate', 'onDidChange'] as const)('decodes without a debug session after one second of quiet following %s', async event => {
-        await change('SWO', SOLUTION_SET, event);
+    it.each([
+        ['SWO', 'onDidCreate'],
+        ['SWO', 'onDidChange'],
+        ['TB_ETB-0', 'onDidCreate'],
+        ['TB_ETB_1', 'onDidChange'],
+    ] as const)('decodes %s without a debug session after one second of quiet following %s', async (channel, event) => {
+        await change(channel, SOLUTION_SET, event);
         await advance(999);
         expect(launch).not.toHaveBeenCalled();
         await advance(1);
@@ -157,10 +162,10 @@ describe('CTraceController', () => {
     });
 
     it('shares the quiet period across raw channels and postpones decoding throughout continuous writes', async () => {
-        await change();
-        for (let index = 0; index < 5; index += 1) {
+        await change('TB_ETB-0');
+        for (const channel of ['TB_ETB_1', 'SWO', 'TB', 'TB_ETB-0', 'TB_ETB_1']) {
             await advance(800);
-            await change(index % 2 === 0 ? 'TB' : 'SWO');
+            await change(channel);
         }
         expect(launch).not.toHaveBeenCalled();
         await advance(999);
@@ -172,9 +177,18 @@ describe('CTraceController', () => {
     it('ignores raw files belonging to other targets or solutions', async () => {
         await change('SWO', 'Other+Board@Release');
         await change('TB', 'Demo+Other');
+        await change('TB_MTB', `${SOLUTION_SET}Extra`);
         await advance();
         expect(launch).not.toHaveBeenCalled();
     });
+
+    it.each(['TB_', 'TB_bad.name', 'TB_bad name', 'TB_Ä'])(
+        'ignores a malformed named trace buffer channel %s', async channel => {
+            await change(channel);
+            await advance();
+            expect(launch).not.toHaveBeenCalled();
+        }
+    );
 
     it.each([0, 1_000])('retains matching events when another file changes during a lookup delayed by %s ms', async delay => {
         const lookup = Promise.withResolvers<string>();
@@ -202,11 +216,18 @@ describe('CTraceController', () => {
         expect(traceWatch.addWatch).toHaveBeenCalledTimes(2);
     });
 
-    it('decodes when either triggering channel still exists and skips deleted captures', async () => {
-        await change();
+    it.each([
+        ['the default SWO capture', undefined],
+        ['a named trace buffer', 'TB_MTB'],
+    ] as const)('skips decoding when %s is deleted during debounce', async (_description, channel) => {
+        await change(channel);
         jest.mocked(vscode.workspace.fs.stat).mockRejectedValueOnce({ code: 'FileNotFound' });
         await advance();
+        expect(vscode.workspace.fs.stat).toHaveBeenCalledWith(expect.objectContaining({ fsPath: rawUri(channel).fsPath }));
         expect(launch).not.toHaveBeenCalled();
+    });
+
+    it('decodes when one of the triggering captures still exists', async () => {
         await change();
         await change('TB');
         jest.mocked(vscode.workspace.fs.stat).mockRejectedValueOnce({ code: 'FileNotFound' });

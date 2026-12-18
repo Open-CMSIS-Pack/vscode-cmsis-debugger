@@ -31,12 +31,23 @@ flowchart LR
     Provider --> Logger
 ```
 
+## Raw capture conversion
+
+The extension watches `.trace/` in the active solution folder for new or
+updated `<solution-set>.SWO.raw`, `<solution-set>.TB.raw`, and
+`<solution-set>.TB_<name>.raw` captures. It queues decoding after one second
+without raw-file writes. When the queued work starts, the controller runs
+`ctrace` for the selected solution set if a changed capture for that set still
+exists. The decoder replaces the `.raw` extension with `.csv`, so
+`Demo+Board.TB_MTB.raw` produces `Demo+Board.TB_MTB.csv`.
+[CTraceController](../../src/features/trace/ctrace-controller.ts)
+
 ## Editor integration
 
 The extension contributes read-only custom-editor registrations backed by one
 `SwoCsvEditorProvider` instance:
 
-- `*.swo.csv`, `*.tb.csv`, and `*.tb-*.csv` use the table viewer
+- `*.swo.csv`, `*.tb.csv`, and `*.tb_*.csv` use the table viewer
   by default.
 
 VS Code owns editor selection and the native **Reopen With** and
