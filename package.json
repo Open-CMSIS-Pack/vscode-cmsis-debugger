@@ -336,6 +336,11 @@
         "category": "Component Viewer"
       },
       {
+        "command": "vscode-cmsis-debugger.componentViewer.filterSuggestions",
+        "title": "Filter Suggestions…",
+        "category": "Component Viewer"
+      },
+      {
         "command": "vscode-cmsis-debugger.componentViewer.resetViewState",
         "title": "Reset View State",
         "category": "Component Viewer"
@@ -396,6 +401,11 @@
         "command": "vscode-cmsis-debugger.corePeripherals.clearFilter",
         "title": "Clear Filter",
         "icon": "$(clear-all)",
+        "category": "Core Peripherals"
+      },
+      {
+        "command": "vscode-cmsis-debugger.corePeripherals.filterSuggestions",
+        "title": "Filter Suggestions…",
         "category": "Core Peripherals"
       },
       {
@@ -580,6 +590,10 @@
           "when": "false"
         },
         {
+          "command": "vscode-cmsis-debugger.componentViewer.filterSuggestions",
+          "when": "false"
+        },
+        {
           "command": "vscode-cmsis-debugger.componentViewer.enablePeriodicUpdate",
           "when": "inDebugMode && componentViewer.canAccessWhileRunning && !componentViewer.periodicUpdateEnabled"
         },
@@ -621,6 +635,10 @@
         },
         {
           "command": "vscode-cmsis-debugger.corePeripherals.copyRow",
+          "when": "false"
+        },
+        {
+          "command": "vscode-cmsis-debugger.corePeripherals.filterSuggestions",
           "when": "false"
         },
         {
@@ -913,6 +931,16 @@
       ],
       "webview/context": [
         {
+          "command": "vscode-cmsis-debugger.componentViewer.filterSuggestions",
+          "when": "webviewId == 'cmsis-debugger.componentViewer' && (hasRowValue || hasRowChildren)",
+          "group": "contextMenuG2@3"
+        },
+        {
+          "command": "vscode-cmsis-debugger.corePeripherals.filterSuggestions",
+          "when": "webviewId == 'cmsis-debugger.corePeripherals' && (hasRowValue || hasRowChildren)",
+          "group": "contextMenuG2@3"
+        },
+        {
           "command": "vscode-cmsis-debugger.componentViewer.copy",
           "when": "webviewId == 'cmsis-debugger.componentViewer' && hasCopyText",
           "group": "contextMenuG1@1"
@@ -1034,7 +1062,7 @@
               "properties": {
                 "componentViewer": {
                   "type": "object",
-                  "markdownDescription": "Persisted dynamic view state for the Component Viewer.",
+                  "markdownDescription": "Legacy workspace defaults used when a target has no saved Component Viewer state.",
                   "additionalProperties": false,
                   "properties": {
                     "periodicUpdateEnabled": {
@@ -1047,7 +1075,7 @@
                 },
                 "corePeripherals": {
                   "type": "object",
-                  "markdownDescription": "Persisted dynamic view state for the Core Peripherals view.",
+                  "markdownDescription": "Legacy workspace defaults used when a target has no saved Core Peripherals state.",
                   "additionalProperties": false,
                   "properties": {
                     "periodicUpdateEnabled": {
@@ -1117,6 +1145,7 @@
     "@open-cmsis-pack/cmsis-common": "^0.2.0",
     "@tanstack/react-virtual": "3.14.28",
     "@vscode/codicons": "0.0.45",
+    "proper-lockfile": "4.1.2",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "vscode-uri": "3.2.0",

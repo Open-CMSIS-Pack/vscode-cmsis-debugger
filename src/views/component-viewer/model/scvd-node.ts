@@ -178,7 +178,6 @@ export abstract class ScvdNode extends ScvdBase {
         return false;
     }
 
-    // ------------  GUI Interface Begin ------------
     public getGuiName(): Promise<string | undefined> {
         return Promise.resolve(this.name);
     }
@@ -194,15 +193,6 @@ export abstract class ScvdNode extends ScvdBase {
         }
         return undefined;
     }
-
-    public getGuiConditionResult(): boolean {
-        return true;    // use getConditionResult() later
-    }
-
-    public getGuiLineInfo(): string {
-        return this.getLineInfoStr();
-    }
-    // ------------  GUI Interface End ------------
 
     protected symbolsCache(key: string, value: ScvdNode | undefined): ScvdNode | undefined {
         const cached = this._symbolsCache.get(key);

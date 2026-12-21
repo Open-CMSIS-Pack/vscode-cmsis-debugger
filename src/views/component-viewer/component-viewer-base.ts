@@ -15,9 +15,10 @@
  */
 
 import * as vscode from 'vscode';
-import { GDBTargetDebugTracker, GDBTargetDebugSession } from '../../debug-session';
-import { ComponentViewerInstance } from './component-viewer-instance';
 import { URI } from 'vscode-uri';
+import { GDBTargetDebugTracker, GDBTargetDebugSession } from '../../debug-session';
+import { type ComponentViewerFilter, getFilterSuggestions } from './component-viewer-filter';
+import { ComponentViewerInstance } from './component-viewer-instance';
 import { ComponentViewerTreeDataProvider } from './component-viewer-tree-view';
 import { ComponentViewerWebviewProvider } from './component-viewer-webview-provider';
 import { componentViewerLogger, logger } from '../../logger';
@@ -26,7 +27,10 @@ import { perf, parsePerf } from './stats-config';
 import { vscodeViewExists } from '../../vscode-utils';
 import { EXTENSION_NAME, VIEW_PREFIX } from '../../manifest';
 import { ExtendedGDBTargetConfiguration } from '../../debug-configuration/gdbtarget-configuration';
-import { clearComponentViewerState, readComponentViewerState, writeComponentViewerState } from '../dynamic-view-states';
+import { BranchState, ViewerState } from './component-view-state';
+import { readViewState, resetViewFile, StateTarget, targetDirectory, writeViewState } from './component-view-state-store';
+import { resolveStateTarget, workspaceStateTargets } from './component-view-state-target';
+import { clearComponentViewerState, readProjectViewerState } from '../dynamic-view-states';
 
 export interface ScvdCollector {
     getScvdFilePaths(session: GDBTargetDebugSession): Promise<string[]>;
@@ -43,9 +47,19 @@ export interface ComponentViewerInstancesWrapper {
 
 interface ComponentViewerBaseWebviewContext {
     rowId?: string;
+    invocation?: string;
     copyText?: string;
     copyRowText?: string;
 }
+
+interface SessionView {
+    state: ViewerState;
+    seed: ViewerState;
+    target?: StateTarget;
+    ready: Promise<void>;
+}
+
+const CHILD_SUGGESTION_PREVIEW_LIMIT = 15;
 
 export class ComponentViewerBase {
     private _activeSession: GDBTargetDebugSession | undefined;
@@ -53,16 +67,20 @@ export class ComponentViewerBase {
     private _componentViewerTreeDataProvider: ComponentViewerTreeDataProvider;
     private _webviewProvider: ComponentViewerWebviewProvider | undefined;
     private _context: vscode.ExtensionContext;
-    private _instanceUpdateCounter: number = 0;
     private _loadingCounter: number = 0;
     private _pendingUpdateTimer: NodeJS.Timeout | undefined;
     private _pendingUpdate: boolean = false;
     private _runningUpdate: boolean = false;
     private _refreshTimerEnabled: boolean = true;
     private _activeInputBox: vscode.InputBox | undefined;
-    private _filterDebounceTimer: NodeJS.Timeout | undefined;
+    private readonly sessionViews = new Map<string, SessionView>();
+    private readonly knownTargets = new Map<string, StateTarget>();
+    private writes = Promise.resolve();
+    private binding = 0;
+    private resetGeneration = 0;
+    private restoreRows = false;
+    private cancelDraft: (() => void) | undefined;
     private readonly _loadingScvdSessionIds = new Set<string>();
-    private static readonly filterDebounceMs = 1000;
     private static readonly pendingUpdateDelayMs = 150;
 
     public constructor(
@@ -99,8 +117,18 @@ export class ComponentViewerBase {
         // Register the webview-based view that renders a two-column table.
         const webviewProvider = new ComponentViewerWebviewProvider(this._componentViewerTreeDataProvider, this._context.extensionUri);
         this._webviewProvider = webviewProvider;
-        webviewProvider.onToggle = (id, expanded) => {
-            this._componentViewerTreeDataProvider.toggleById(id, expanded);
+        webviewProvider.onToggle = id => {
+            if (!this._componentViewerTreeDataProvider.getNode(id)) return;
+            this._componentViewerTreeDataProvider.toggleById(id);
+            void this.saveBranches();
+        };
+        webviewProvider.onPinChanged = branchesChanged => {
+            const provider = this._componentViewerTreeDataProvider;
+            void this.saveCurrentState({ pins: provider.pinnedKeys(), ...(branchesChanged && { branches: provider.branchState() }) });
+        };
+        webviewProvider.onLayout = (sessionId, layout, at) => {
+            const owner = this.sessionViews.get(sessionId);
+            if (owner) void this.saveState(owner, layout, at);
         };
         webviewProvider.onLock = (id) => {
             this.handleLockInstanceById(id);
@@ -123,14 +151,16 @@ export class ComponentViewerBase {
         const enablePeriodicUpdateCommandDisposable = vscode.commands.registerCommand(`${commandPrefix}.enablePeriodicUpdate`, async () => {
             this._refreshTimerEnabled = true;
             this.schedulePendingUpdate('refreshTimer');
-            await this.saveCurrentState();
+            const saved = this.saveCurrentState({ periodic: this._refreshTimerEnabled });
             await vscode.commands.executeCommand('setContext', `${this._viewId}.periodicUpdateEnabled`, true);
+            await saved;
             componentViewerLogger.info(`${this._viewName}: Auto refresh enabled`);
         });
         const disablePeriodicUpdateCommandDisposable = vscode.commands.registerCommand(`${commandPrefix}.disablePeriodicUpdate`, async () => {
             this._refreshTimerEnabled = false;
-            await this.saveCurrentState();
+            const saved = this.saveCurrentState({ periodic: this._refreshTimerEnabled });
             await vscode.commands.executeCommand('setContext', `${this._viewId}.periodicUpdateEnabled`, false);
+            await saved;
             componentViewerLogger.info(`${this._viewName}: Auto refresh disabled`);
         });
         const expandAllCommandDisposable = vscode.commands.registerCommand(`${commandPrefix}.expandAll`, async () => {
@@ -140,9 +170,13 @@ export class ComponentViewerBase {
         const collapseAllCommandDisposable = vscode.commands.registerCommand(`${commandPrefix}.collapseAll`, () => {
             componentViewerLogger.debug(`${this._viewName}: Collapse all tree items`);
             this._componentViewerTreeDataProvider.collapseAllElements();
+            void this.saveBranches();
         });
         const filterTreeCommandDisposable = vscode.commands.registerCommand(`${commandPrefix}.filterTree`, () => {
             this.handleFilterTree();
+        });
+        const filterSuggestionsCommandDisposable = vscode.commands.registerCommand(`${commandPrefix}.filterSuggestions`, async (webviewContext) => {
+            await this.handleFilterSuggestions(webviewContext);
         });
         const clearFilterCommandDisposable = vscode.commands.registerCommand(`${commandPrefix}.clearFilter`, async () => {
             this.handleClearFilter();
@@ -161,6 +195,7 @@ export class ComponentViewerBase {
             expandAllCommandDisposable,
             collapseAllCommandDisposable,
             filterTreeCommandDisposable,
+            filterSuggestionsCommandDisposable,
             clearFilterCommandDisposable,
             resetViewStateCommandDisposable
         );
@@ -171,6 +206,7 @@ export class ComponentViewerBase {
 
     protected async handleExpandAll(): Promise<void> {
         this._componentViewerTreeDataProvider.expandAllElements();
+        await this.saveBranches();
     }
 
     protected handleLockInstanceFromWebviewContext(webviewContext?: unknown): void {
@@ -187,6 +223,7 @@ export class ComponentViewerBase {
      */
     protected handleLockInstanceById(id: string): void {
         const instance = this._instances.find((inst) => {
+            if (this._activeSession && inst.sessionId !== this._activeSession.session.id) return false;
             const instanceKey = inst.componentViewerInstance.getInstanceKey();
             return instanceKey !== undefined && (id === instanceKey || id.startsWith(`${instanceKey}/`));
         });
@@ -195,113 +232,194 @@ export class ComponentViewerBase {
         }
     }
 
-    protected handleLockInstance(node: ScvdGuiInterface): void {
-        const instance = this._instances.find((inst) => {
-            const guiTree = inst.componentViewerInstance.getGuiTree();
-            if (!guiTree || guiTree.length === 0) {
-                return false;
-            }
-            // Check if the node belongs to this instance. We only care about parent nodes, as locking/unlocking a child node is not supported,
-            // so we can skip checking the whole tree and just check if the node is one of the roots.
-            return guiTree[0].getGuiId() === node.getGuiId();
-        });
-        if (instance) {
-            this.toggleInstanceLock(instance);
-        }
-    }
-
     private toggleInstanceLock(instance: ComponentViewerInstancesWrapper): void {
-        let shouldTriggerUpdate: boolean = false; // Unlocking a node should trigger an update
-        if (instance.lockState === true) {
-            shouldTriggerUpdate = true;
-        }
         instance.lockState = !instance.lockState;
         componentViewerLogger.info(`${this._viewName}: Instance lock state changed to ${instance.lockState}`);
-        // If instance is locked, set isLocked flag to true for root nodes
         const guiTree = instance.componentViewerInstance.getGuiTree();
         if (!guiTree || guiTree.length === 0) {
             return;
         }
-        const rootNode: ScvdGuiInterface = guiTree[0];
+        const rootNode: ScvdGuiInterface = guiTree[guiTree.length - 1];
         rootNode.isLocked = instance.lockState;
-        if (shouldTriggerUpdate && instance.dirtyWhileLocked) {
+        if (!instance.lockState && instance.dirtyWhileLocked) {
             this.schedulePendingUpdate('unlockingInstance');
             instance.dirtyWhileLocked = false;
         }
         this._componentViewerTreeDataProvider.refresh();
     }
 
-    protected handleFilterTree(): void {
+    protected handleFilterTree(suggestion?: ComponentViewerFilter): void {
+        this._activeInputBox?.hide();
         const inputBox = vscode.window.createInputBox();
-        const originalFilter = this._componentViewerTreeDataProvider.filterPattern;
+        const session = this._activeSession;
+        const originalFilter = this._componentViewerTreeDataProvider.filter;
+        const draft = suggestion ?? originalFilter;
+        let step: 'text' | 'label' | 'value' = 'text';
+        let text = draft?.kind === 'text' ? draft.text : '';
+        let label = draft?.kind === 'field' ? draft.label : '';
+        let fieldValue = draft?.kind === 'field' ? draft.value : '';
         let accepted = false;
-        inputBox.placeholder = 'Type a text pattern to filter nodes...';
-        inputBox.prompt = `Filter ${this._viewName} tree`;
-        inputBox.value = originalFilter ?? '';
+        let undoPreview: (() => void) | undefined;
         inputBox.ignoreFocusOut = false;
         this._activeInputBox = inputBox;
 
-        const applyFilter = (value: string): void => {
-            if (value === '') {
-                this._componentViewerTreeDataProvider.setFilter(undefined);
-                vscode.commands.executeCommand('setContext', `${this._viewId}.filterActive`, false);
-            } else {
-                componentViewerLogger.info(`${this._viewName}: Filter set to '${value}'`);
-                this._componentViewerTreeDataProvider.setFilter(value);
-                vscode.commands.executeCommand('setContext', `${this._viewId}.filterActive`, true);
-            }
-            // Reset the timer so the view state is saved only after the user stops typing for filterDebounceMs.
-            if (this._filterDebounceTimer) {
-                clearTimeout(this._filterDebounceTimer);
-            }
-            this._filterDebounceTimer = setTimeout(() => {
-                this._filterDebounceTimer = undefined;
-                this.saveCurrentState();
-            }, ComponentViewerBase.filterDebounceMs);
+        const showStep = (next: typeof step): void => {
+            step = next;
+            inputBox.validationMessage = undefined;
+            inputBox.title = step === 'text' ? undefined : step === 'label' ? 'Filter Tree — Label' : 'Filter Tree — Value';
+            inputBox.step = step === 'text' ? undefined : step === 'label' ? 1 : 2;
+            inputBox.totalSteps = step === 'text' ? undefined : 2;
+            inputBox.prompt = step === 'text' ? `Filter ${this._viewName} tree`
+                : step === 'label' ? 'Enter the exact label' : `Enter the exact value for ${label}`;
+            inputBox.placeholder = step === 'text' ? 'Type a text pattern to filter nodes...'
+                : step === 'label' ? 'Label' : 'Value (leave empty to match an empty value)';
+            const modeButton: vscode.QuickInputButton = {
+                iconPath: new vscode.ThemeIcon('list-selection'),
+                tooltip: step === 'text' ? 'Switch to Label and Value Filter' : 'Switch to Text Filter',
+                location: vscode.QuickInputButtonLocation.Input,
+                toggle: { checked: step !== 'text' },
+            };
+            inputBox.buttons = step === 'value' ? [vscode.QuickInputButtons.Back, modeButton] : [modeButton];
+            inputBox.value = step === 'text' ? text : step === 'label' ? label : fieldValue;
         };
 
+        const previewText = (value: string): void => {
+            const provider = this._componentViewerTreeDataProvider;
+            if (suggestion || originalFilter?.kind === 'field' || this._activeInputBox !== inputBox || this._activeSession !== session
+                || (!undoPreview && value === (originalFilter?.text ?? ''))) {
+                return;
+            }
+            undoPreview ??= provider.captureFilterState();
+            this.applyFilter(value ? { kind: 'text', text: value } : undefined);
+        };
+
+        const restorePreview = (): void => {
+            if (undoPreview && this._activeSession === session) {
+                undoPreview();
+                undoPreview = undefined;
+                vscode.commands.executeCommand('setContext', `${this._viewId}.filterActive`, originalFilter !== undefined);
+            }
+        };
+
+        inputBox.onDidTriggerButton(button => {
+            if (button === vscode.QuickInputButtons.Back) {
+                fieldValue = inputBox.value;
+                showStep('label');
+            } else if (step === 'text') {
+                text = inputBox.value;
+                restorePreview();
+                showStep('label');
+            } else {
+                if (step === 'label') {
+                    label = inputBox.value;
+                } else {
+                    fieldValue = inputBox.value;
+                }
+                showStep('text');
+                previewText(text);
+            }
+            const end = inputBox.value.length;
+            inputBox.valueSelection = [end, end];
+        });
+
         inputBox.onDidChangeValue(value => {
-            applyFilter(value);
+            inputBox.validationMessage = undefined;
+            if (step === 'text') {
+                previewText(value);
+            }
         });
 
         inputBox.onDidAccept(() => {
+            if (this._activeInputBox !== inputBox || this._activeSession !== session) {
+                inputBox.hide();
+                return;
+            }
+            if (step === 'label') {
+                if (!inputBox.value.trim()) {
+                    inputBox.validationMessage = 'Enter a label';
+                    return;
+                }
+                label = inputBox.value;
+                showStep('value');
+                return;
+            }
             accepted = true;
-            applyFilter(inputBox.value);
+            if (step === 'text') {
+                this.applyFilter(inputBox.value ? { kind: 'text', text: inputBox.value } : undefined);
+            } else {
+                this.applyFilter({ kind: 'field', label, value: inputBox.value });
+            }
+            void this.saveBranches(true);
             inputBox.hide();
         });
 
+        this.cancelDraft = restorePreview;
         inputBox.onDidHide(() => {
-            if (!accepted && this._activeInputBox === inputBox) {
-                if (this._filterDebounceTimer) {
-                    clearTimeout(this._filterDebounceTimer);
-                    this._filterDebounceTimer = undefined;
+            if (this._activeInputBox === inputBox) {
+                this._activeInputBox = undefined;
+                this.cancelDraft = undefined;
+                if (!accepted) {
+                    restorePreview();
                 }
-                this._componentViewerTreeDataProvider.setFilter(originalFilter);
-                vscode.commands.executeCommand('setContext', `${this._viewId}.filterActive`, originalFilter !== undefined);
-                this.saveCurrentState();
             }
-            this._activeInputBox = undefined;
             inputBox.dispose();
         });
 
+        showStep(draft?.kind === 'field' ? 'label' : 'text');
         inputBox.show();
+    }
+
+    private applyFilter(filter: ComponentViewerFilter | undefined): void {
+        this._componentViewerTreeDataProvider.setFilter(filter);
+        vscode.commands.executeCommand('setContext', `${this._viewId}.filterActive`, filter !== undefined);
+    }
+
+    private async handleFilterSuggestions(webviewContext?: unknown): Promise<void> {
+        const context = typeof webviewContext === 'object' && webviewContext !== null
+            ? webviewContext as ComponentViewerBaseWebviewContext : undefined;
+        const node = this._webviewProvider?.takeMenu(context?.invocation, context?.rowId);
+        if (!node) {
+            return;
+        }
+        const session = this._activeSession;
+        const binding = this.binding;
+        const searchAll = { label: 'Search all child suggestions…', alwaysShow: true };
+        for (const limit of [CHILD_SUGGESTION_PREVIEW_LIMIT, Infinity]) {
+            const groups = getFilterSuggestions(node, limit);
+            if (groups.length === 0) {
+                await vscode.window.showInformationMessage('No filter suggestions for this branch.');
+                return;
+            }
+            const items = groups.flatMap(group => [
+                { label: group.label, kind: vscode.QuickPickItemKind.Separator },
+                ...group.items,
+                ...(group.hasMoreChildren ? [searchAll] : []),
+            ]);
+            const placeHolder = limit === Infinity ? 'Search all filter suggestions' : 'Filter Tree';
+            const selected = await vscode.window.showQuickPick(items, { placeHolder });
+            if (!selected || this._activeSession !== session || binding !== this.binding) {
+                return;
+            }
+            if (selected === searchAll) {
+                continue;
+            }
+            if ('filter' in selected) {
+                this.handleFilterTree(selected.filter);
+            }
+            return;
+        }
     }
 
     protected handleClearFilter(): void {
         componentViewerLogger.info(`${this._viewName}: Filter cleared`);
-        this._componentViewerTreeDataProvider.setFilter(undefined);
-        vscode.commands.executeCommand('setContext', `${this._viewId}.filterActive`, false);
+        this.applyFilter(undefined);
         if (this._activeInputBox) {
             const activeInputBox = this._activeInputBox;
             this._activeInputBox = undefined;
             activeInputBox.hide();
         }
-        // Cancel any pending debounced save and persist the cleared state immediately.
-        if (this._filterDebounceTimer) {
-            clearTimeout(this._filterDebounceTimer);
-            this._filterDebounceTimer = undefined;
-        }
-        this.saveCurrentState();
+        this.cancelDraft = undefined;
+        void this.saveBranches(true);
     }
 
     protected async handleCopyFromWebviewContext(webviewContext?: unknown): Promise<void> {
@@ -460,6 +578,11 @@ export class ComponentViewerBase {
 
         // Clear active session if it is the one being stopped
         if (this._activeSession?.session.id === session.session.id) {
+            this.cancelDraft?.();
+            this._activeInputBox?.hide();
+            this.binding++;
+            this._webviewProvider?.bindSession(undefined, {});
+            this._componentViewerTreeDataProvider.clear();
             this._activeSession = undefined;
             vscode.commands.executeCommand('setContext', `${this._viewId}.canAccessWhileRunning`, false);
             this._webviewProvider?.setEmptyMessage('');
@@ -473,6 +596,7 @@ export class ComponentViewerBase {
             return true;
         });
         this.schedulePendingUpdate('sessionChanged');
+        this.sessionViews.delete(session.session.id);
         this._componentViewerTreeDataProvider.onWillStopSession(session.session.id);
     }
 
@@ -489,7 +613,9 @@ export class ComponentViewerBase {
 
         if (this._activeSession.session.id === session.session.id) {
             this._webviewProvider?.setLoading(true);
-            await this.restorePeriodicUpdateAndFilter(session);
+            await this.restoreSessionView(session);
+        } else {
+            this.sessionView(session);
         }
         // Load SCVD files from cbuild-run:
         // Track SCVD discovery so an early active-session update does not
@@ -516,14 +642,32 @@ export class ComponentViewerBase {
     }
 
     private async handleOnDidChangeActiveDebugSession(session: GDBTargetDebugSession | undefined): Promise<void> {
-        // Update debug session
+        if (session === this._activeSession) return;
+        this.cancelDraft?.();
+        this._activeInputBox?.hide();
+        this.cancelDraft = undefined;
+        const outgoing = this._activeSession && this.sessionViews.get(this._activeSession.session.id);
+        if (outgoing && !this.restoreRows && this._componentViewerTreeDataProvider.hasRoots) {
+            outgoing.state.branches = this._componentViewerTreeDataProvider.branchState();
+            outgoing.state.pins = this._componentViewerTreeDataProvider.pinnedKeys();
+        }
+        this.binding++;
         this._activeSession = session;
+        this._componentViewerTreeDataProvider.clear();
+        this._webviewProvider?.bindSession(undefined, {});
+        this._webviewProvider?.setLoading(!!session);
         vscode.commands.executeCommand('setContext', `${this._viewId}.canAccessWhileRunning`, session?.canAccessWhileRunning === true);
         if (session) {
-            this._webviewProvider?.setLoading(true);
-            await this.restorePeriodicUpdateAndFilter(session);
+            // VS Code can activate a launch before the tracker receives the DAP launch
+            // request that supplies the run file. onConnected initializes it after parsing.
+            const configuration = session.session.configuration as ExtendedGDBTargetConfiguration;
+            if (!this.sessionViews.has(session.session.id) && configuration.cmsis?.cbuildRunFile
+                && session.targetState === 'unknown' && !await session.getCbuildRun().catch(() => undefined)) return;
+            if (this._activeSession !== session) return;
+            await this.restoreSessionView(session);
+            if (this._activeSession !== session) return;
             // Render whatever we already have cached for this session.
-            this.renderCachedRoots(session.session.id);
+            this.renderSessionRoots(session.session.id);
             // updateInstances completes the loading lifecycle (clears the spinner).
             this.schedulePendingUpdate('sessionChanged');
         }
@@ -580,7 +724,6 @@ export class ComponentViewerBase {
             return;
         }
         componentViewerLogger.debug(`${this._viewName}: Queuing update due to '${updateReason}'`);
-        this._instanceUpdateCounter = 0;
 
         if (!this.shouldUpdateInstances(this._activeSession)) {
             componentViewerLogger.debug(`${this._viewName}: Skipping update due to '${updateReason}' - conditions not met`);
@@ -594,16 +737,17 @@ export class ComponentViewerBase {
         }
 
         perf?.resetBackendStats();
-        perf?.resetUiStats();
+        perf?.captureUiSummary();
         const activeSessionID = this._activeSession.session.id;
-        const roots: ScvdGuiInterface[] = [];
+        const binding = this.binding;
+        let instanceCount = 0;
         for (const instance of this._instances) {
             // Skip instances that don't belong to the active session.
             if (instance.sessionId !== activeSessionID) {
                 continue;
             }
-            this._instanceUpdateCounter++;
-            componentViewerLogger.debug(`${this._viewName}: Updating ${this._viewName} Instance #${this._instanceUpdateCounter} due to '${updateReason}'`);
+            instanceCount++;
+            componentViewerLogger.debug(`${this._viewName}: Updating ${this._viewName} Instance #${instanceCount} due to '${updateReason}'`);
 
             // Check instance's lock state, skip update if locked
             if (!instance.lockState) {
@@ -611,22 +755,15 @@ export class ComponentViewerBase {
             } else {
                 instance.dirtyWhileLocked = true;
             }
-            const guiTree = instance.componentViewerInstance.getGuiTree();
-            if (guiTree && guiTree.length > 0) {
-                roots.push(...guiTree);
-                // If instance is locked, set isLocked flag to true for root nodes
-                roots[roots.length - 1].isLocked = !!instance.lockState;
-                roots[roots.length - 1].isRootInstance = true;
-            }
         }
         perf?.logSummaries();
         // The active session may have changed while awaiting slow GDB reads above.
         // Case: switching to a new session right before an update from the previous session completes.
-        if (this._activeSession?.session.id !== activeSessionID) {
+        if (this._activeSession?.session.id !== activeSessionID || this.binding !== binding) {
             return;
         }
         this._webviewProvider?.setEmptyMessage('');
-        this._componentViewerTreeDataProvider.setRoots(roots);
+        this.renderSessionRoots(activeSessionID);
         this._webviewProvider?.setLoading(false);
     }
 
@@ -659,7 +796,7 @@ export class ComponentViewerBase {
         return '';
     }
 
-    private renderCachedRoots(sessionId: string): void {
+    private renderSessionRoots(sessionId: string): void {
         const roots: ScvdGuiInterface[] = [];
         for (const instance of this._instances) {
             if (instance.sessionId !== sessionId) {
@@ -672,58 +809,135 @@ export class ComponentViewerBase {
                 roots[roots.length - 1].isRootInstance = true;
             }
         }
-        this._componentViewerTreeDataProvider.setRoots(roots);
-    }
 
-    private async saveCurrentState(): Promise<void> {
-        if (!this._activeSession) {
-            return;
+        const provider = this._componentViewerTreeDataProvider;
+        provider.setRoots(roots);
+        const live = this._activeSession && this.sessionViews.get(this._activeSession.session.id);
+        const selected = live?.state.selected;
+        if (live && selected && roots.length && !provider.runtimeId(selected)) {
+            live.state.selected = null;
+            this._webviewProvider?.removeSelection(selected);
         }
-        const configStateKey = await this._activeSession.getConfigStateKey();
-        const filterPattern = this._componentViewerTreeDataProvider.filterPattern;
-        await writeComponentViewerState(this._viewId, configStateKey, this._refreshTimerEnabled, filterPattern);
-    }
-
-    private async restorePeriodicUpdateAndFilter(session: GDBTargetDebugSession): Promise<void> {
-        // Always reset to defaults before applying saved state to prevent state leaking while switching sessions
-        this._refreshTimerEnabled = true;
-        vscode.commands.executeCommand('setContext', `${this._viewId}.periodicUpdateEnabled`, true);
-        this._componentViewerTreeDataProvider.setFilter(undefined, false);
-        vscode.commands.executeCommand('setContext', `${this._viewId}.filterActive`, false);
-
-        const state = readComponentViewerState(this._viewId, await session.getConfigStateKey());
-        if (!state) {
-            return;
-        }
-        if (state.periodicUpdateEnabled !== undefined) {
-            this._refreshTimerEnabled = state.periodicUpdateEnabled;
-            vscode.commands.executeCommand('setContext', `${this._viewId}.periodicUpdateEnabled`, state.periodicUpdateEnabled);
-            componentViewerLogger.info(`${this._viewName}: Restored periodicUpdateEnabled=${state.periodicUpdateEnabled}`);
-        }
-        if (state.filterPattern !== undefined) {
-            this._componentViewerTreeDataProvider.setFilter(state.filterPattern);
-            vscode.commands.executeCommand('setContext', `${this._viewId}.filterActive`, true);
-            componentViewerLogger.info(`${this._viewName}: Restored filterPattern='${state.filterPattern}'`);
+        if (live && this.restoreRows && roots.length) {
+            provider.restoreState(live.state);
+            this.restoreRows = false;
         }
     }
 
-    public async resetViewState(): Promise<void> {
-        await clearComponentViewerState(this._viewId);
+    private saveBranches(confirmedFilter = false): Promise<void> {
+        if (!this._activeSession) return Promise.resolve();
+        return this.saveCurrentState({ branches: this._componentViewerTreeDataProvider.branchState() }, confirmedFilter);
+    }
+
+    private saveCurrentState(patch: ViewerState, confirmedFilter = false): Promise<void> {
+        const live = this._activeSession && this.sessionViews.get(this._activeSession.session.id);
+        return live ? this.saveState(live, patch, performance.timeOrigin + performance.now(), confirmedFilter) : Promise.resolve();
+    }
+
+    private saveState(live: SessionView, patch: ViewerState, at: number, confirmedFilter = false): Promise<void> {
+        if (!Object.keys(patch).length) return Promise.resolve();
+        Object.assign(live.state, patch);
+        const generation = this.resetGeneration;
+        this.writes = this.writes.then(async () => {
+            await live.ready;
+            if (live.target && generation === this.resetGeneration) {
+                await writeViewState(live.target, this._viewId, patch, at, live.seed, confirmedFilter);
+            }
+        }).catch(error => {
+            delete live.target;
+            componentViewerLogger.warn(`${this._viewName}: Using session-only view state after save failure: ${error}`);
+        });
+        return this.writes;
+    }
+
+    private async loadState(session: GDBTargetDebugSession, live: SessionView, priorWrites: Promise<void>): Promise<void> {
+        const generation = this.resetGeneration;
+        try {
+            const key = await session.getConfigStateKey();
+            const target = await resolveStateTarget(session);
+            const resource = target ? vscode.Uri.file(target.solution) : session.session.workspaceFolder?.uri;
+            const legacy = readProjectViewerState(this._viewId, key, resource);
+            if (legacy?.filterPattern) {
+                const branches: BranchState = { expanded: [], pinsOnly: [], closed: [], showAll: [], beforeFilter: [],
+                    suppressAutoExpand: false, filter: { kind: 'text', text: legacy.filterPattern } };
+                live.seed.branches = branches;
+            }
+            if (legacy?.periodicUpdateEnabled !== undefined) live.seed.periodic = legacy.periodicUpdateEnabled;
+            if (target) {
+                await priorWrites;
+                const stored = await readViewState(target, this._viewId);
+                this.knownTargets.set(targetDirectory(target), target);
+                live.target = target;
+                if (stored) live.seed = stored;
+            }
+        } catch (error) {
+            componentViewerLogger.warn(`${this._viewName}: Using session-only view state: ${error}`);
+        }
+        if (generation !== this.resetGeneration) live.seed = {};
+        live.state = { ...live.seed, ...live.state };
+    }
+
+    private sessionView(session: GDBTargetDebugSession): SessionView {
+        const id = session.session.id;
+        let live = this.sessionViews.get(id);
+        if (!live) {
+            live = { state: {}, seed: {}, ready: Promise.resolve() };
+            this.sessionViews.set(id, live);
+            live.ready = this.loadState(session, live, this.writes);
+        }
+        return live;
+    }
+
+    private async restoreSessionView(session: GDBTargetDebugSession): Promise<void> {
+        const id = session.session.id;
+        const live = this.sessionView(session);
+        await live.ready;
+        if (session !== this._activeSession || this.sessionViews.get(id) !== live) return;
+        this.restoreRows = true;
+        this._refreshTimerEnabled = live.state.periodic ?? true;
+        this._componentViewerTreeDataProvider.restoreState(live.state);
+        this._webviewProvider?.bindSession(id, live.state);
+        void vscode.commands.executeCommand('setContext', `${this._viewId}.periodicUpdateEnabled`, this._refreshTimerEnabled);
+        void vscode.commands.executeCommand('setContext', `${this._viewId}.filterActive`, !!live.state.branches?.filter);
+    }
+
+    public async resetViewState(clearLegacy = true): Promise<void> {
+        const at = performance.timeOrigin + performance.now();
+        this.resetGeneration++;
+        const sessions = Array.from(this.sessionViews.values());
         this.resetRuntimeViewState();
+        const reset = async (): Promise<void> => {
+            await Promise.all(sessions.map(live => live.ready));
+            const targets = new Map(this.knownTargets);
+            for (const target of await workspaceStateTargets()) targets.set(targetDirectory(target), target);
+            await Promise.all(Array.from(targets.values(), target => resetViewFile(target, this._viewId, at)
+                .catch(error => componentViewerLogger.warn(`${this._viewName}: Could not reset view state: ${error}`))));
+        };
+        this.writes = this.writes.then(reset).catch(error =>
+            componentViewerLogger.warn(`${this._viewName}: Could not reset project view state: ${error}`));
+        await Promise.all([this.writes, clearLegacy && clearComponentViewerState(this._viewId)]);
     }
 
-    public resetRuntimeViewState(): void {
-        // Reset in-memory state to defaults.
+    private resetRuntimeViewState(): void {
+        this.cancelDraft?.();
+        this._activeInputBox?.hide();
+        this.binding++;
+        for (const live of this.sessionViews.values()) {
+            live.seed = {};
+            live.state = {};
+        }
+        this.restoreRows = true;
+        this._componentViewerTreeDataProvider.restoreState({});
+        this._webviewProvider?.bindSession(this._activeSession?.session.id, {});
         this._refreshTimerEnabled = true;
         vscode.commands.executeCommand('setContext', `${this._viewId}.periodicUpdateEnabled`, true);
-        this._componentViewerTreeDataProvider.setFilter(undefined);
         vscode.commands.executeCommand('setContext', `${this._viewId}.filterActive`, false);
         // Unlock all locked instances
         for (const wrapper of this._instances) {
             wrapper.lockState = false;
             const guiTree = wrapper.componentViewerInstance.getGuiTree();
             if (guiTree?.length) {
-                const rootNode: ScvdGuiInterface = guiTree[0];
+                const rootNode: ScvdGuiInterface = guiTree[guiTree.length - 1];
                 rootNode.isLocked = false;
             }
         }

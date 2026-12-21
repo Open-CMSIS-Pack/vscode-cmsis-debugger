@@ -124,6 +124,7 @@ export const debugSessionFactory = (
     // Ensure same object returned for multiple calls to getCbuildRun.
     const cbuildRunMock = hasCbuildRun ? {
         getContents: jest.fn(),
+        getSolutionFilePath: jest.fn(),
         getScvdFilePaths: () => paths,
         getTargetType: jest.fn<string | undefined, []>(() => undefined),
     } : undefined;

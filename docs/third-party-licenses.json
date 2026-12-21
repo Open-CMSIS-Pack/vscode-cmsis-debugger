@@ -49,6 +49,13 @@
         "license": "https://github.com/lodash/lodash/blob/main/LICENSE"
     },
     {
+        "name": "proper-lockfile",
+        "version": "4.1.2",
+        "spdx": "MIT",
+        "url": "https://github.com/moxystudio/node-proper-lockfile",
+        "license": "https://github.com/moxystudio/node-proper-lockfile/blob/v4.1.2/LICENSE"
+    },
+    {
         "name": "pyocd",
         "version": "0.47.0",
         "spdx": "Apache-2.0",

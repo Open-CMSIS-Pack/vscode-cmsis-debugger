@@ -19,49 +19,9 @@
  * Unit tests for ComponentViewerWebviewProvider.
  */
 
+import * as vscode from 'vscode';
 import type { ScvdGuiInterface } from '../../model/scvd-gui-interface';
-import type { HostToWebviewMessage, FlatRow } from '../../tree-view/tree-table-protocol';
-
-const mockFire = jest.fn();
-
-jest.mock('vscode', () => {
-    class EventEmitter {
-        public fire = mockFire;
-        public event = jest.fn();
-    }
-    class TreeItem {
-        public label: string;
-        public collapsibleState: number | undefined;
-        public description: string | undefined;
-        public id: string | undefined;
-        public contextValue: string | undefined;
-
-        constructor(label: string) {
-            this.label = label;
-        }
-    }
-    class ThemeIcon {
-        public id: string;
-
-        constructor(id: string) {
-            this.id = id;
-        }
-    }
-    return {
-        EventEmitter,
-        TreeItem,
-        ThemeIcon,
-        Uri: {
-            file: (path: string) => ({ scheme: 'file', path }),
-            joinPath: (base: { path: string }, ...segments: string[]) => ({ scheme: 'file', path: base.path + '/' + segments.join('/') }),
-        },
-        TreeItemCollapsibleState: {
-            Collapsed: 1,
-            Expanded: 2,
-            None: 0,
-        },
-    };
-});
+import type { HostToWebviewMessage, FlatRow } from '../../../../webviews/tree-table/src/types';
 
 jest.mock('../../../../logger', () => ({
     logger: {
@@ -83,11 +43,8 @@ const makeGui = (opts: Partial<ScvdGuiInterface>): ScvdGuiInterface => ({
     getGuiName: () => 'Node',
     getGuiValue: () => 'Value',
     getGuiId: () => 'id-1',
-    getGuiLineInfo: () => undefined,
     hasGuiChildren: () => false,
     getGuiChildren: () => [],
-    getGuiEntry: () => ({ name: 'Node', value: 'Value' }),
-    getGuiConditionResult: () => true,
     isRootInstance: false,
     isLocked: false,
     ...opts,
@@ -141,10 +98,43 @@ describe('ComponentViewerWebviewProvider', () => {
     let webviewProvider: ComponentViewerWebviewProvider;
 
     beforeEach(() => {
-        mockFire.mockClear();
         dataProvider = new ComponentViewerTreeDataProvider();
-        const vscode = jest.requireMock('vscode') as { Uri: { file: (p: string) => unknown } };
-        webviewProvider = new ComponentViewerWebviewProvider(dataProvider, vscode.Uri.file('/test-extension') as never);
+        webviewProvider = new ComponentViewerWebviewProvider(dataProvider, vscode.Uri.file('/test-extension'));
+    });
+
+    it('binds context commands to the clicked revision until replacement, expiry or disposal', async () => {
+        const mock = makeMockWebviewView();
+        const original = makeGui({ getGuiValue: () => 'En 1' });
+        dataProvider.setRoots([original]);
+        webviewProvider.resolveWebviewView(mock.view, {} as never, {} as never);
+        await flush();
+        const revision = mock.getLastUpdateMessage()?.revision;
+        const open = (invocation: string) => mock.sendMessage({ type: 'context', invocation, revision, id: 'id-1' });
+        dataProvider.setRoots([makeGui({ getGuiValue: () => 'En 0' })]);
+        await flush();
+        expect(mock.getLastUpdateMessage()?.rows[0].value).toBe('En 0');
+        open('one');
+        open('two');
+        expect(webviewProvider.takeMenu('one', 'id-1')).toBeUndefined();
+        expect(webviewProvider.takeMenu('two', 'id-1')).toBe(original);
+        expect(webviewProvider.takeMenu('two', 'id-1')).toBeUndefined();
+        jest.useFakeTimers();
+        try {
+            open('expired');
+            jest.advanceTimersByTime(60_000);
+            expect(webviewProvider.takeMenu('expired', 'id-1')).toBeUndefined();
+            open('switch');
+            webviewProvider.bindSession('other', {});
+            expect(webviewProvider.takeMenu('switch', 'id-1')).toBeUndefined();
+            open('old-revision');
+            expect(webviewProvider.takeMenu('old-revision', 'id-1')).toBeUndefined();
+        } finally {
+            jest.useRealTimers();
+        }
+        await flush();
+        mock.sendMessage({ type: 'context', invocation: 'dispose', revision: mock.getLastUpdateMessage()?.revision, id: 'id-1' });
+        mock.triggerDispose();
+        expect(webviewProvider.takeMenu('dispose', 'id-1')).toBeUndefined();
     });
 
     it('sets an HTML shell with a #root element on resolveWebviewView', () => {
@@ -189,16 +179,16 @@ describe('ComponentViewerWebviewProvider', () => {
         const { view, getPostedMessages } = makeMockWebviewView();
         webviewProvider.resolveWebviewView(view, {} as never, {} as never);
         await flush();
-        const baseline = getPostedMessages().filter(m => (m as HostToWebviewMessage).type === 'update').length;
+        const baseline = getPostedMessages().filter(m => m.type === 'update').length;
 
         webviewProvider.setLoading(true);
         webviewProvider.setEmptyMessage('No component data available');
         webviewProvider.setLoading(false);
         // No flush yet — all three changes happen within the same tick.
-        expect(getPostedMessages().filter(m => (m as HostToWebviewMessage).type === 'update')).toHaveLength(baseline);
+        expect(getPostedMessages().filter(m => m.type === 'update')).toHaveLength(baseline);
 
         await flush();
-        const updates = getPostedMessages().filter(m => (m as HostToWebviewMessage).type === 'update');
+        const updates = getPostedMessages().filter(m => m.type === 'update');
         expect(updates).toHaveLength(baseline + 1);
         const last = updates.at(-1) as HostToWebviewMessage;
         expect(last.loading).toBe(false);
@@ -208,7 +198,7 @@ describe('ComponentViewerWebviewProvider', () => {
     it('shows a filter-specific empty message when an active filter has no matches', async () => {
         const root = makeGui({ getGuiName: () => 'VisibleName', getGuiId: () => 'r1' });
         dataProvider.setRoots([root]);
-        dataProvider.setFilter('NoSuchNode');
+        dataProvider.setFilter({ kind: 'text', text: 'NoSuchNode' });
 
         const { view, getLastUpdateMessage } = makeMockWebviewView();
         webviewProvider.resolveWebviewView(view, {} as never, {} as never);
@@ -217,6 +207,27 @@ describe('ComponentViewerWebviewProvider', () => {
         const msg = getLastUpdateMessage();
         expect(msg?.rows).toHaveLength(0);
         expect(msg?.emptyMessage).toBe('No matching filter results');
+    });
+
+    it('shows the rendered filter in the view caption and restores it when a preview is cancelled', async () => {
+        dataProvider.setFilter({ kind: 'field', label: 'Pending', value: '1' });
+        const { view } = makeMockWebviewView();
+        webviewProvider.resolveWebviewView(view, {} as never, {} as never);
+        await flush();
+        expect(view.description).toBe('(Filter: Pending: 1)');
+
+        const restore = dataProvider.captureFilterState();
+        dataProvider.setFilter({ kind: 'text', text: 'Pend 0' });
+        await flush();
+        expect(view.description).toBe('(Filter: Pend 0)');
+
+        restore();
+        await flush();
+        expect(view.description).toBe('(Filter: Pending: 1)');
+
+        dataProvider.setFilter(undefined);
+        await flush();
+        expect(view.description).toBe('');
     });
 
     it('sends a row for each root node with correct cell data', async () => {
@@ -244,7 +255,7 @@ describe('ComponentViewerWebviewProvider', () => {
             getGuiChildren: () => [child],
         });
         dataProvider.setRoots([parent]);
-        dataProvider.setElementExpanded(parent, true);
+        dataProvider.toggleById(parent.getGuiId()!);
 
         const { view, getLastUpdateMessage } = makeMockWebviewView();
         webviewProvider.resolveWebviewView(view, {} as never, {} as never);
@@ -307,7 +318,7 @@ describe('ComponentViewerWebviewProvider', () => {
             getGuiChildren: () => [counters, tickCount],
         });
         dataProvider.setRoots([system]);
-        dataProvider.setElementExpanded(system, true);
+        dataProvider.toggleById(system.getGuiId()!);
 
         const { view, getLastUpdateMessage } = makeMockWebviewView();
         webviewProvider.resolveWebviewView(view, {} as never, {} as never);
@@ -358,7 +369,7 @@ describe('ComponentViewerWebviewProvider', () => {
             getGuiChildren: () => [child, hidden],
         });
         dataProvider.setRoots([parent]);
-        dataProvider.setFilter('MatchChild');
+        dataProvider.setFilter({ kind: 'text', text: 'MatchChild' });
 
         const { view, getLastUpdateMessage } = makeMockWebviewView();
         webviewProvider.resolveWebviewView(view, {} as never, {} as never);
@@ -371,18 +382,66 @@ describe('ComponentViewerWebviewProvider', () => {
         });
     });
 
-    it('sends a new update message when refresh() is called', async () => {
+    it('cycles a filtered parent through all children, closed and filtered results', async () => {
+        const index = makeGui({ getGuiId: () => 'index', getGuiName: () => 'Index' });
+        const priority = makeGui({ getGuiId: () => 'priority', getGuiName: () => 'Priority' });
+        const match = makeGui({
+            getGuiId: () => 'match', getGuiValue: () => 'En 1',
+            hasGuiChildren: () => true, getGuiChildren: () => [index, priority],
+        });
+        const pin = makeGui({ getGuiId: () => 'pin', getGuiValue: () => 'En 0' });
+        const hidden = makeGui({ getGuiId: () => 'hidden', getGuiValue: () => 'En 0' });
+        const parent = makeGui({
+            getGuiId: () => 'parent', hasGuiChildren: () => true, getGuiChildren: () => [match, pin, hidden],
+        });
+        const root = makeGui({ getGuiId: () => 'root', hasGuiChildren: () => true, getGuiChildren: () => [parent] });
+        dataProvider.setRoots([root]);
+        dataProvider.togglePin(pin);
+        dataProvider.setFilter({ kind: 'text', text: 'En 1' });
+        webviewProvider.onToggle = id => dataProvider.toggleById(id);
+
+        const { view, sendMessage, getLastUpdateMessage } = makeMockWebviewView();
+        webviewProvider.resolveWebviewView(view, {} as never, {} as never);
+        const rowIds = () => getLastUpdateMessage()?.rows.map(row => row.id);
+        const expansion = (id: string) => getLastUpdateMessage()?.rows.find(row => row.id === id)?.filterExpansion;
+        const toggle = async (id: string): Promise<void> => {
+            sendMessage({ type: 'toggle', id });
+            await flush();
+        };
+
+        await flush();
+        expect(rowIds()).toEqual(['root', 'parent', 'match', 'pin']);
+        expect(expansion('parent')).toBe('filtered');
+        await toggle('match');
+        expect(rowIds()).toEqual(['root', 'parent', 'match', 'index', 'priority', 'pin']);
+        expect(expansion('match')).toBe('all');
+
+        await toggle('parent');
+        expect(rowIds()).toEqual(['root', 'parent', 'match', 'index', 'priority', 'pin', 'hidden']);
+        expect(expansion('parent')).toBe('all');
+        expect(expansion('root')).toBe('filtered');
+        await toggle('parent');
+        expect(rowIds()).toEqual(['root', 'parent']);
+        expect(expansion('parent')).toBeUndefined();
+        await toggle('parent');
+        expect(rowIds()).toEqual(['root', 'parent', 'match', 'index', 'priority', 'pin']);
+        expect(expansion('parent')).toBe('filtered');
+        expect(expansion('match')).toBe('all');
+        expect(getLastUpdateMessage()?.rows.find(row => row.id === 'pin')?.pinned).toBe(true);
+        expect(dataProvider.filter).toEqual({ kind: 'text', text: 'En 1' });
+    });
+
+    it('sends a new update message when the tree requests a refresh', async () => {
         const { view, getPostedMessages } = makeMockWebviewView();
         webviewProvider.resolveWebviewView(view, {} as never, {} as never);
         await flush();
-        expect(getPostedMessages().filter(m => (m as HostToWebviewMessage).type === 'update')).toHaveLength(1);
+        expect(getPostedMessages().filter(m => m.type === 'update')).toHaveLength(1);
 
         const root = makeGui({ getGuiName: () => 'Added', getGuiId: () => 'a1' });
         dataProvider.setRoots([root]);
-        webviewProvider.refresh();
         await flush();
 
-        const updates = getPostedMessages().filter(m => (m as HostToWebviewMessage).type === 'update');
+        const updates = getPostedMessages().filter(m => m.type === 'update');
         expect(updates).toHaveLength(2);
         expect((updates[1] as HostToWebviewMessage & { rows: FlatRow[] }).rows[0].name).toBe('Added');
     });
@@ -394,8 +453,8 @@ describe('ComponentViewerWebviewProvider', () => {
         const { view, sendMessage } = makeMockWebviewView();
         webviewProvider.resolveWebviewView(view, {} as never, {} as never);
 
-        sendMessage({ type: 'toggle', id: 'node-1', expanded: true });
-        expect(toggle).toHaveBeenCalledWith('node-1', true);
+        sendMessage({ type: 'toggle', id: 'node-1' });
+        expect(toggle).toHaveBeenCalledWith('node-1');
     });
 
     it('forwards lock messages to onLock callback', () => {
@@ -407,6 +466,33 @@ describe('ComponentViewerWebviewProvider', () => {
 
         sendMessage({ type: 'lock', id: 'root-1' });
         expect(lock).toHaveBeenCalledWith('root-1');
+    });
+
+    it('pins a current child and ignores a click from before the refresh', async () => {
+        const child = makeGui({ getGuiId: () => 'child' });
+        const root = makeGui({ getGuiId: () => 'root', hasGuiChildren: () => true, getGuiChildren: () => [child] });
+        dataProvider.setRoots([root]);
+        dataProvider.toggleById(root.getGuiId()!);
+        const { view, sendMessage, getLastUpdateMessage } = makeMockWebviewView();
+        webviewProvider.resolveWebviewView(view, {} as never, {} as never);
+        await flush();
+        const rows = getLastUpdateMessage()?.rows;
+        expect(rows?.[0].pinTarget).toBeUndefined();
+        const target = rows?.[1].pinTarget;
+        expect(target).toEqual(expect.any(Number));
+        sendMessage({ type: 'pin', id: 'child', target });
+        expect(child.isPinned).toBe(true);
+
+        const replacement = makeGui({ getGuiId: () => 'child' });
+        dataProvider.setRoots([{ ...root, getGuiChildren: () => [replacement] }]);
+        expect(replacement.isPinned).toBe(true);
+        sendMessage({ type: 'pin', id: 'child', target });
+        expect(replacement.isPinned).toBe(true);
+        dataProvider.refresh();
+        await flush();
+        const current = getLastUpdateMessage()?.rows.find(row => row.id === 'child')?.pinTarget;
+        sendMessage({ type: 'pin', id: 'child', target: current });
+        expect(replacement.isPinned).toBe(false);
     });
 
     it('notifies the webview to reset local UI state on resetViewState', async () => {
@@ -427,12 +513,12 @@ describe('ComponentViewerWebviewProvider', () => {
         const { view, getPostedMessages, sendMessage } = makeMockWebviewView();
         webviewProvider.resolveWebviewView(view, {} as never, {} as never);
         await flush();
-        const baseline = getPostedMessages().filter(m => (m as HostToWebviewMessage).type === 'update').length;
+        const baseline = getPostedMessages().filter(m => m.type === 'update').length;
 
         sendMessage({ type: 'ready' });
         await flush();
 
-        const updates = getPostedMessages().filter(m => (m as HostToWebviewMessage).type === 'update');
+        const updates = getPostedMessages().filter(m => m.type === 'update');
         expect(updates.length).toBe(baseline + 1);
         expect((updates.at(-1) as HostToWebviewMessage & { rows: FlatRow[] }).rows[0].name).toBe('Ready');
     });
@@ -497,7 +583,7 @@ describe('ComponentViewerWebviewProvider', () => {
         triggerDispose();
 
         // After dispose, refresh should be a no-op (no-op since _view is cleared).
-        expect(() => webviewProvider.refresh()).not.toThrow();
+        expect(() => dataProvider.refresh()).not.toThrow();
     });
 
     it('sets correct depth values for nested children', async () => {
@@ -515,8 +601,8 @@ describe('ComponentViewerWebviewProvider', () => {
             getGuiChildren: () => [child],
         });
         dataProvider.setRoots([root]);
-        dataProvider.setElementExpanded(root, true);
-        dataProvider.setElementExpanded(child, true);
+        dataProvider.toggleById(root.getGuiId()!);
+        dataProvider.toggleById(child.getGuiId()!);
 
         const { view, getLastUpdateMessage } = makeMockWebviewView();
         webviewProvider.resolveWebviewView(view, {} as never, {} as never);
@@ -533,26 +619,16 @@ describe('ComponentViewerWebviewProvider', () => {
     });
 
     it('sends updated data when the data provider fires onDidChangeTreeData', async () => {
-        let changeListener: (() => void) | undefined;
-        Object.defineProperty(dataProvider, 'onDidChangeTreeData', {
-            value: (listener: () => void) => {
-                changeListener = listener;
-                return { dispose: jest.fn() };
-            },
-            configurable: true,
-        });
-
         const { view, getPostedMessages } = makeMockWebviewView();
         webviewProvider.resolveWebviewView(view, {} as never, {} as never);
         await flush();
 
         dataProvider.setRoots([makeGui({ getGuiName: () => 'Dynamic', getGuiId: () => 'd1' })]);
-        changeListener?.();
         await flush();
 
-        const updates = getPostedMessages().filter(m => (m as HostToWebviewMessage).type === 'update');
+        const updates = getPostedMessages().filter(m => m.type === 'update');
         expect(updates).toHaveLength(2);
-        expect(((updates[1] as HostToWebviewMessage & { rows: FlatRow[] }).rows[0].name)).toBe('Dynamic');
+        expect(updates[1].rows[0].name).toBe('Dynamic');
     });
 
     it('skips a node whose getGuiId returns undefined', async () => {
@@ -628,7 +704,7 @@ describe('ComponentViewerWebviewProvider', () => {
             getGuiChildren: () => [child],
         });
         dataProvider.setRoots([parent]);
-        dataProvider.setElementExpanded(parent, true);
+        dataProvider.toggleById(parent.getGuiId()!);
 
         const { view, getLastUpdateMessage } = makeMockWebviewView();
         webviewProvider.resolveWebviewView(view, {} as never, {} as never);

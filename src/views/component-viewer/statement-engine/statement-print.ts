@@ -41,11 +41,10 @@ export class StatementPrint extends StatementBase {
         const guiValueStart = perf?.start() ?? 0;
         const guiValue = await this.getGuiValue();
         perf?.end(guiValueStart, 'guiValueMs', 'guiValueCalls');
-        const childGuiTree = this.getOrCreateGuiChild(guiTree, guiName);
+        const childGuiTree = this.createGuiChild(guiTree);
         perf?.recordGuiPrintNode();
         childGuiTree.setGuiName(guiName);
         childGuiTree.setGuiValue(guiValue);
-        childGuiTree.isPrint = true;
 
         await this.onExecute(executionContext, childGuiTree);
 

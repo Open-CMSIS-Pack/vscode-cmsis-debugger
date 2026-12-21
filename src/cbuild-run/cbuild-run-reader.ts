@@ -30,7 +30,6 @@ const CMSIS_PACK_ROOT_ENVVAR = '${CMSIS_PACK_ROOT}';
 
 export class CbuildRunReader {
     private cbuildRun: CbuildRunType | undefined;
-    private cbuildRunFilePath: string | undefined;
     private cbuildRunDir: string | undefined;
 
     public constructor(
@@ -42,8 +41,13 @@ export class CbuildRunReader {
         return !!this.cbuildRun;
     }
 
-    public getFilePath(): string | undefined {
-        return this.cbuildRunFilePath;
+    /** Resolve the declared solution against this run's own directory. */
+    public getSolutionFilePath(): string | undefined {
+        const solution = this.cbuildRun?.solution;
+        if (typeof solution !== 'string' || !/\.csolution\.ya?ml$/i.test(solution)) return undefined;
+        if (path.isAbsolute(solution)) return path.normalize(solution);
+        return this.cbuildRunDir && path.isAbsolute(this.cbuildRunDir)
+            ? path.resolve(this.cbuildRunDir, solution) : undefined;
     }
 
     public getContents(): CbuildRunType | undefined {
@@ -71,8 +75,7 @@ export class CbuildRunReader {
         if (!this.cbuildRun) {
             throw new Error(`Invalid '*.cbuild-run.yml' file: ${filePath}`);
         }
-        this.cbuildRunFilePath = filePath;
-        const dirName = path.dirname(this.cbuildRunFilePath);
+        const dirName = path.dirname(filePath);
         const activeSolutionFolder = await this.cbuildRunFileLocator.getActiveSolutionFolder();
         // Only considers workspace if dirName is not absolute.
         this.cbuildRunDir = activeSolutionFolder ? path.resolve(activeSolutionFolder.fsPath, dirName) : dirName;

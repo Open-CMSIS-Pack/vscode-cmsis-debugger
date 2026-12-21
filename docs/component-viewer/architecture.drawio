@@ -16,16 +16,16 @@
         <mxCell id="session" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#DAE8FC;strokeColor=#6C8EBF;" value="&lt;b&gt;GDBTargetDebugSession&lt;/b&gt;&lt;br&gt;&lt;font size=&quot;1&quot;&gt;(debug-session/)&lt;/font&gt;&lt;br&gt;&lt;br&gt;&lt;div&gt;cbuildRun . pname&lt;br&gt;targetState . canAccessWhileRunning&lt;br&gt;refreshTimer&lt;/div&gt;" vertex="1">
           <mxGeometry height="130" width="270" x="160" y="300" as="geometry" />
         </mxCell>
-        <mxCell id="cv_main" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#D5E8D4;strokeColor=#82B366;fontSize=11;" value="&lt;b&gt;ComponentViewer&lt;/b&gt;&lt;br&gt;&lt;font size=&quot;1&quot;&gt;(component-viewer-main.ts)&lt;/font&gt;&lt;br&gt;&lt;br&gt;&lt;div&gt;activate() -&amp;gt; registerTreeView&lt;br&gt;subscribeToDebugTrackerEvents&lt;br&gt;readScvdFiles() -&amp;gt; create instances&lt;br&gt;schedulePendingUpdate() -&amp;gt; runUpdate&lt;br&gt;updateInstances() -&amp;gt; instance.update&lt;br&gt;lock / unlock instances&lt;/div&gt;" vertex="1">
+        <mxCell id="cv_main" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#D5E8D4;strokeColor=#82B366;fontSize=11;" value="&lt;b&gt;ComponentViewerBase&lt;/b&gt;&lt;br&gt;&lt;font size=&quot;1&quot;&gt;(component-viewer-base.ts)&lt;/font&gt;&lt;br&gt;&lt;br&gt;&lt;div&gt;activate() -&amp;gt; registerTreeView&lt;br&gt;subscribeToDebugTrackerEvents&lt;br&gt;readScvdFiles() -&amp;gt; create instances&lt;br&gt;schedulePendingUpdate() -&amp;gt; runUpdate&lt;br&gt;updateInstances() -&amp;gt; instance.update&lt;br&gt;lock / unlock instances&lt;/div&gt;" vertex="1">
           <mxGeometry height="160" width="340" x="540" y="140" as="geometry" />
         </mxCell>
-        <mxCell id="cv_inst" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#D5E8D4;strokeColor=#82B366;fontSize=11;" value="&lt;b&gt;ComponentViewerInstance&lt;/b&gt;&lt;br&gt;&lt;font size=&quot;1&quot;&gt;(component-viewer-instance.ts)&lt;/font&gt;&lt;br&gt;&lt;br&gt;&lt;div&gt;readModel(scvdFile)&lt;br&gt;  -&amp;gt; XML parse -&amp;gt; model.readXml&lt;br&gt;  -&amp;gt; ScvdEvalContext.init&lt;br&gt;  -&amp;gt; model.configureAll / validateAll&lt;br&gt;  -&amp;gt; Resolver.resolve&lt;br&gt;  -&amp;gt; model.calculateTypedefs&lt;br&gt;  -&amp;gt; StatementEngine.initialize&lt;br&gt;update() -&amp;gt; executeStatements&lt;/div&gt;" vertex="1">
+        <mxCell id="cv_inst" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#D5E8D4;strokeColor=#82B366;fontSize=11;" value="&lt;b&gt;ComponentViewerInstance&lt;/b&gt;&lt;br&gt;&lt;font size=&quot;1&quot;&gt;(component-viewer-instance.ts)&lt;/font&gt;&lt;br&gt;&lt;br&gt;&lt;div&gt;readModel(scvdFile)&lt;br&gt;  -&amp;gt; XML parse -&amp;gt; model.readXml&lt;br&gt;  -&amp;gt; ScvdEvalContext.init&lt;br&gt;  -&amp;gt; model.configureAll / validateAll&lt;br&gt;  -&amp;gt; Resolver.resolve&lt;br&gt;  -&amp;gt; model.calculateTypedefs&lt;br&gt;  -&amp;gt; StatementEngine.initialize&lt;br&gt;update() -&amp;gt; executeAll and assign row IDs&lt;/div&gt;" vertex="1">
           <mxGeometry height="190" width="340" x="540" y="340" as="geometry" />
         </mxCell>
-        <mxCell id="treeview" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF2CC;strokeColor=#D6B656;fontSize=11;" value="&lt;b&gt;ComponentViewerTreeDataProvider&lt;/b&gt;&lt;br&gt;&lt;font size=&quot;1&quot;&gt;(component-viewer-tree-view.ts)&lt;/font&gt;&lt;br&gt;&lt;br&gt;&lt;div&gt;TreeDataProvider&amp;lt;ScvdGuiInterface&amp;gt;&lt;br&gt;getTreeItem / getChildren&lt;br&gt;resolveTreeItem (tooltips)&lt;br&gt;setRoots / clear / refresh&lt;br&gt;expand / collapse tracking&lt;/div&gt;" vertex="1">
+        <mxCell id="treeview" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF2CC;strokeColor=#D6B656;fontSize=11;" value="&lt;b&gt;ComponentViewerTreeDataProvider&lt;/b&gt;&lt;br&gt;&lt;font size=&quot;1&quot;&gt;(component-viewer-tree-view.ts)&lt;/font&gt;&lt;br&gt;&lt;br&gt;&lt;div&gt;setRoots / getChildren / isExpanded&lt;br&gt;index rows and restore pins&lt;br&gt;track filters and expansion&lt;br&gt;notify the webview provider&lt;br&gt;which publishes visible table rows&lt;/div&gt;" vertex="1">
           <mxGeometry height="180" width="269" x="941" y="140" as="geometry" />
         </mxCell>
-        <mxCell id="gui_tree" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF2CC;strokeColor=#D6B656;fontSize=11;" value="&lt;b&gt;ScvdGuiTree&lt;/b&gt;&lt;br&gt;&lt;font size=&quot;1&quot;&gt;(scvd-gui-tree.ts)&lt;/font&gt;&lt;br&gt;&lt;br&gt;&lt;div&gt;implements ScvdGuiInterface&lt;br&gt;id / name / value / lineInfo&lt;br&gt;children (tree of GUI nodes)&lt;br&gt;createChild() / clear() / detach()&lt;/div&gt;" vertex="1">
+        <mxCell id="gui_tree" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF2CC;strokeColor=#D6B656;fontSize=11;" value="&lt;b&gt;ScvdGuiTree&lt;/b&gt;&lt;br&gt;&lt;font size=&quot;1&quot;&gt;(scvd-gui-tree.ts)&lt;/font&gt;&lt;br&gt;&lt;br&gt;&lt;div&gt;implements ScvdGuiInterface&lt;br&gt;id / stateKey / name / value / info&lt;br&gt;children (tree of GUI nodes)&lt;br&gt;createChild() / removeChild()&lt;/div&gt;" vertex="1">
           <mxGeometry height="160" width="269" x="941" y="370" as="geometry" />
         </mxCell>
         <mxCell id="model_box" parent="1" style="rounded=1;whiteSpace=wrap;html=1;dashed=1;strokeColor=#9673A6;fillColor=#E1D5E7;" value="" vertex="1">
@@ -161,7 +161,7 @@
             <mxPoint x="970" y="668" as="targetPoint" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="e7l" connectable="0" parent="e7" style="edgeLabel;html=1;fontSize=9;" value="executeStatements" vertex="1">
+        <mxCell id="e7l" connectable="0" parent="e7" style="edgeLabel;html=1;fontSize=9;" value="executeAll" vertex="1">
           <mxGeometry relative="1" as="geometry">
             <mxPoint x="-23" y="-20" as="offset" />
           </mxGeometry>
@@ -321,7 +321,7 @@
         <mxCell id="s4f" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F8CECC;strokeColor=#B85450;fontSize=10;" value="&lt;b&gt;4f. Build Statement Tree&lt;/b&gt;&lt;br&gt;&lt;hr&gt;new StatementEngine(model, execCtx)&lt;br&gt;statementEngine.initialize()&lt;br&gt;addChildrenFromScvd(object, parent)&lt;br&gt;  -&gt; maps ScvdNode types to Statement types:&lt;br&gt;    ScvdObject  -&gt; StatementObject&lt;br&gt;    ScvdRead    -&gt; StatementRead&lt;br&gt;    ScvdReadList-&gt; StatementReadList&lt;br&gt;    ScvdVar     -&gt; StatementVar&lt;br&gt;    ScvdCalc    -&gt; StatementCalc&lt;br&gt;    ScvdList    -&gt; StatementList&lt;br&gt;    ScvdListOut -&gt; StatementListOut&lt;br&gt;    ScvdOut     -&gt; StatementOut&lt;br&gt;    ScvdItem    -&gt; StatementItem&lt;br&gt;    ScvdPrint   -&gt; StatementPrint&lt;br&gt;sortChildren() (by line number, stable)&lt;br&gt;insertBreakAtLine() for each ScvdBreak&lt;br&gt;sortChildren() again" vertex="1">
           <mxGeometry height="310" width="330" x="960" y="740" as="geometry" />
         </mxCell>
-        <mxCell id="s4g" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF2CC;strokeColor=#D6B656;fontSize=10;" value="&lt;b&gt;4g. Create GUI Tree Root&lt;/b&gt;&lt;br&gt;&lt;hr&gt;new ScvdGuiTree(undefined)&lt;br&gt;guiTree.setId(instanceKey)&lt;br&gt;guiTree.setGuiName(&#39;root&#39;)" vertex="1">
+        <mxCell id="s4g" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF2CC;strokeColor=#D6B656;fontSize=10;" value="&lt;b&gt;4g. Initialize Output&lt;/b&gt;&lt;br&gt;&lt;hr&gt;Store an empty list of roots.&lt;br&gt;The first update evaluates the rows." vertex="1">
           <mxGeometry height="100" width="280" x="1390" y="475" as="geometry" />
         </mxCell>
         <mxCell id="s5" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#D5E8D4;strokeColor=#82B366;fontSize=11;" value="&lt;b&gt;5. Store Instances&lt;/b&gt;&lt;br&gt;_instances.push({ instance, lockState: false, sessionId, dirtyWhileLocked: false })" vertex="1">
@@ -415,10 +415,10 @@
         <mxCell id="should_upd" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#D5E8D4;strokeColor=#82B366;fontSize=10;" value="&lt;b&gt;shouldUpdateInstances(session)&lt;/b&gt;&lt;br&gt;&lt;hr&gt;Skip if: no instances, state=unknown,&lt;br&gt;state=running &amp;amp; !canAccessWhileRunning,&lt;br&gt;state=running &amp;amp; refreshTimer disabled" vertex="1">
           <mxGeometry height="85" width="270" x="50" y="340" as="geometry" />
         </mxCell>
-        <mxCell id="upd_inst" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#D5E8D4;strokeColor=#82B366;fontSize=11;" value="&lt;b&gt;updateInstances(reason)&lt;/b&gt;&lt;br&gt;&lt;hr&gt;resetBackendStats . resetUiStats&lt;br&gt;For each instance (matching active session):&lt;br&gt;  if locked -&gt; dirtyWhileLocked = true, skip&lt;br&gt;  else -&gt; &lt;b&gt;instance.update()&lt;/b&gt;&lt;br&gt;Collect guiTree roots from all instances&lt;br&gt;-&gt; treeDataProvider.setRoots(roots)" vertex="1">
+        <mxCell id="upd_inst" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#D5E8D4;strokeColor=#82B366;fontSize=11;" value="&lt;b&gt;updateInstances(reason)&lt;/b&gt;&lt;br&gt;&lt;hr&gt;resetBackendStats . resetUiStats&lt;br&gt;For each instance (matching active session):&lt;br&gt;  if locked -&gt; dirtyWhileLocked = true, skip&lt;br&gt;  else -&gt; &lt;b&gt;instance.update()&lt;/b&gt;&lt;br&gt;Collect guiTree roots for the active session&lt;br&gt;-&gt; treeDataProvider.setRoots(roots)" vertex="1">
           <mxGeometry height="130" width="420" x="350" y="480" as="geometry" />
         </mxCell>
-        <mxCell id="inst_upd" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#D5E8D4;strokeColor=#82B366;fontSize=11;" value="&lt;b&gt;ComponentViewerInstance.update()&lt;/b&gt;&lt;br&gt;&lt;hr&gt;guiTree.clear()&lt;br&gt;-&gt; executeStatements(guiTree)" vertex="1">
+        <mxCell id="inst_upd" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#D5E8D4;strokeColor=#82B366;fontSize=11;" value="&lt;b&gt;ComponentViewerInstance.update()&lt;/b&gt;&lt;br&gt;&lt;hr&gt;Create a fresh tree&lt;br&gt;Run executeAll and assign row IDs&lt;br&gt;Publish output roots" vertex="1">
           <mxGeometry height="75" width="420" x="350" y="660" as="geometry" />
         </mxCell>
         <mxCell id="exec_all_box" parent="1" style="rounded=1;whiteSpace=wrap;html=1;dashed=1;strokeColor=#B85450;fillColor=#FFF0F0;" value="" vertex="1">
@@ -457,7 +457,7 @@
         <mxCell id="st_out" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF2CC;strokeColor=#D6B656;fontSize=10;" value="&lt;b&gt;StatementOut&lt;/b&gt;&lt;br&gt;Creates GUI child node (group)&lt;br&gt;Executes children within sub-tree" vertex="1">
           <mxGeometry height="80" width="260" x="460" y="1570" as="geometry" />
         </mxCell>
-        <mxCell id="st_item" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF2CC;strokeColor=#D6B656;fontSize=10;" value="&lt;b&gt;StatementItem&lt;/b&gt;&lt;br&gt;Creates GUI child node (leaf/branch)&lt;br&gt;First matching print -&gt; name / value&lt;br&gt;OR own property / value&lt;br&gt;Prunes empty nodes (detach)" vertex="1">
+        <mxCell id="st_item" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF2CC;strokeColor=#D6B656;fontSize=10;" value="&lt;b&gt;StatementItem&lt;/b&gt;&lt;br&gt;Creates GUI child node (leaf/branch)&lt;br&gt;First matching print -&gt; name / value&lt;br&gt;OR own property / value&lt;br&gt;Prunes empty nodes (removeChild)" vertex="1">
           <mxGeometry height="100" width="270" x="460" y="1700" as="geometry" />
         </mxCell>
         <mxCell id="st_print" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF2CC;strokeColor=#D6B656;fontSize=10;" value="&lt;b&gt;StatementPrint&lt;/b&gt;&lt;br&gt;Creates GUI child with&lt;br&gt;getGuiName() / getGuiValue()&lt;br&gt;(printf expression evaluation)" vertex="1">
